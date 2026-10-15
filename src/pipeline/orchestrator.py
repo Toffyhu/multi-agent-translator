@@ -47,6 +47,7 @@ class PipelineStage(str, Enum):
     TRANSLATION = "translation"
     REWRITE     = "rewrite"
     FUSION      = "fusion"
+    QUALITY_GATE = "quality_gate"  # 段落级质量门槛（理论推论二：搜索与择尤）
     EDITING     = "editing"        # 主编终审（内置左/右/编三合一）
     REVIEW      = "review"
     DELIVERY    = "delivery"
@@ -272,6 +273,22 @@ class TranslationPipeline:
         else:
             translated_chapters = trans_result.data.get("translations", [])
             translated_texts = [tc.get("translation", "") for tc in translated_chapters]
+
+        # ─── 阶段1.9：段落级质量门槛（文学融合模式） ───
+        # 理论推论二：翻译是搜索与择尤的工程。融合版逐段过门槛，
+        # 不达标段带着问题清单自动重译（最多3轮），消灭"集中翻车"。
+        if use_rewrite and fusion_result.success:
+            gate_result = self._run_quality_gate(
+                chapters, translated_chapters, source_lang, target_lang,
+            )
+            stages[PipelineStage.QUALITY_GATE] = gate_result
+            total_cost += self._extract_cost(gate_result)
+            if gate_result.success and gate_result.data.get("gated_chapters"):
+                translated_chapters = gate_result.data["gated_chapters"]
+                translated_texts = [tc.get("fused", tc.get("translation", ""))
+                                    for tc in translated_chapters]
+            if on_stage_complete:
+                on_stage_complete(PipelineStage.QUALITY_GATE, gate_result)
 
         # ─── 阶段2：主编终审（内置左/右/编三合一审核）───
         edit_result = await self._run_editing(
@@ -590,6 +607,111 @@ class TranslationPipeline:
         return StageResult(
             stage=PipelineStage.FUSION, success=True,
             data={"fused_chapters": fused_chapters},
+            duration_seconds=time.time() - t0,
+        )
+
+    def _run_quality_gate(
+        self, chapters: list[dict], fused_chapters: list[dict],
+        source_lang: str, target_lang: str,
+    ) -> StageResult:
+        """阶段1.9：段落级质量门槛 — 融合版逐段过门槛，不达标段带着诊断书自动重译
+
+        对应理论推论二（翻译是搜索与择尤的工程）：消灭2026读者调研
+        （arXiv:2606.26040）揭示的AI翻译"集中翻车"现象——41.7%的AI段落
+        存在高密度差评，而人工仅11.9%。
+        """
+        t0 = time.time()
+        from src.utils.quality_gate import SegmentQualityGate, format_issues_for_retry
+
+        # 强制术语表（术语漂移检测用）
+        terminology: dict[str, str] = {}
+        try:
+            terms = self.assets.get_terminology()
+            if terms:
+                terminology = terms.get_mandatory_map() or {}
+        except Exception:
+            pass
+
+        gate = SegmentQualityGate(
+            terminology=terminology, threshold=0.75, max_rounds=3,
+        )
+        translator = ChapterTranslatorAgent(self.registry, self.assets, mode=self.mode)
+
+        def _refusion_fn(source_seg: str, bad_target: str, issues) -> str:
+            """带着问题清单（诊断书）重译单个段落"""
+            issues_text = format_issues_for_retry(issues)
+            prompt = (
+                "你是一位资深文学译者。以下译稿未通过质量门槛，"
+                "请根据问题清单修正后重新翻译。\n\n"
+                f"## 问题清单\n{issues_text}\n\n"
+                f"## 英文原文\n{source_seg[:3000]}\n\n"
+                f"## 上次译稿（供参考）\n{bad_target[:3000]}\n\n"
+                "请输出修正后的译文："
+            )
+            text, _ = translator._call_llm(
+                system_prompt="你是资深文学译者，擅长根据审校意见修正译稿。",
+                user_prompt=prompt, temperature=0.4,
+                scenario="literary",  # 文学路由（与融合质量对齐）
+            )
+            return text
+
+        gated_chapters = []
+        total_segments = total_passed = total_fixed = total_remaining = 0
+        total_initial_pass = 0
+
+        for tc in fused_chapters:
+            chapter_id = tc.get("chapter_id", 0)
+            fused = tc.get("fused", tc.get("translation", ""))
+            src = next(
+                (c.get("content", c.get("text", "")) for c in chapters
+                 if c.get("chapter_id", c.get("id")) == chapter_id),
+                "",
+            )
+            if not src or not fused:
+                gated_chapters.append(tc)
+                continue
+
+            result = gate.run(src, fused, refusion_fn=_refusion_fn)
+            total_segments += result.total_segments
+            total_passed += result.passed_segments
+            total_fixed += result.fixed_segments
+            total_remaining += result.remaining_failures
+            total_initial_pass += round(result.initial_pass_rate * result.total_segments)
+
+            # 用门槛后的段落文本重建章节
+            final_text = "\n\n".join(sc.target for sc in result.scores) or fused
+            new_tc = dict(tc)
+            new_tc["fused"] = final_text
+            new_tc["quality_gate"] = {
+                "segments": result.total_segments,
+                "passed": result.passed_segments,
+                "fixed": result.fixed_segments,
+                "remaining": result.remaining_failures,
+                "rounds": result.rounds_used,
+                "initial_pass_rate": round(result.initial_pass_rate, 3),
+                "final_pass_rate": round(result.final_pass_rate, 3),
+            }
+            gated_chapters.append(new_tc)
+
+        summary = (
+            f"质量门槛: {total_passed}/{total_segments}段通过 | "
+            f"首轮通过{total_initial_pass}段 | 重试修复{total_fixed}段 | "
+            f"遗留{total_remaining}段"
+        )
+        self.tracker.log("quality_gate", summary)
+
+        return StageResult(
+            stage=PipelineStage.QUALITY_GATE, success=True,
+            data={
+                "gated_chapters": gated_chapters,
+                "gate_summary": {
+                    "total_segments": total_segments,
+                    "passed": total_passed,
+                    "initial_passed": total_initial_pass,
+                    "fixed": total_fixed,
+                    "remaining": total_remaining,
+                },
+            },
             duration_seconds=time.time() - t0,
         )
 

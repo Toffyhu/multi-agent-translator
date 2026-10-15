@@ -634,30 +634,60 @@ class ChiefEditorAgent(BaseAgent):
 
     def fusion_mode(
         self, chapter_id: int, chapter_title: str,
-        v1_direct: str, v2_rewrite: str, style_note: str = "",
+        v1_direct: str = "", v2_rewrite: str = "",
+        style_note: str = "", max_version_chars: int = 8000,
+        versions: list[dict] | None = None,
     ) -> AgentResult:
-        """融合模式：V1+V2→Fused"""
-        prompt = f"""你是一个顶级主编。融合两个版本为一个最优版本。
+        """融合模式：N版 → Fused（理论推论一/二的工程兑现）
+
+        Args:
+            versions: [{"name": "A", "label": "直译", "text": ...}, ...]
+                      不传时回退到 v1_direct/v2_rewrite 两版模式（向后兼容）
+            max_version_chars: 单版本送入融合的最大字符数（默认8000，旧版为3000）
+        """
+        # ── 构建版本列表（向后兼容两版签名）──
+        if versions is None:
+            versions = []
+            if v1_direct:
+                versions.append({"name": "A", "label": "直译", "text": v1_direct})
+            if v2_rewrite:
+                versions.append({"name": "B", "label": "再创", "text": v2_rewrite})
+
+        version_blocks = []
+        for v in versions:
+            version_blocks.append(
+                f"## 版本{v.get('name', '?')}（{v.get('label', '')}）\n"
+                f"```\n{v.get('text', '')[:max_version_chars]}\n```"
+            )
+        versions_text = "\n\n".join(version_blocks)
+
+        # ── 融合规则（N版泛化）──
+        if len(versions) >= 3:
+            fusion_rules = (
+                "- **逐句择优**：每一句都从所有版本中选最优表达，允许跨版本混搭\n"
+                "- 事实（人名/地名/时间/数字）→ 以直译版为基准\n"
+                "- 句式/节奏/用词 → 以再创版优先，其余版本补充\n"
+                "- 任何版本独有的关键细节 → 从最全的版本补回\n"
+                "- 翻译腔 → 用最自然的版本方式重写"
+            )
+        else:
+            fusion_rules = (
+                "- 事实（人名/地名/时间/数字）→ 以A（直译）为准\n"
+                "- 句式/节奏/用词 → 以B（再创）为准\n"
+                "- B遗漏的关键细节 → 从A补回\n"
+                "- A翻译腔 → 用B方式重写"
+            )
+
+        prompt = f"""你是一个顶级主编。融合{len(versions)}个版本为一个最优版本。
 
 ## 信息
 - 章节: {chapter_title}
 - 风格: {style_note or "保留原文叙事特色，用流畅中文表达"}
 
-## 版本A（直译，准确）
-```
-{v1_direct[:3000]}
-```
-
-## 版本B（再创，流畅）
-```
-{v2_rewrite[:3000]}
-```
+{versions_text}
 
 ## 融合规则
-- 事实（人名/地名/时间/数字）→ 以A为准
-- 句式/节奏/用词 → 以B为准
-- B遗漏的关键细节 → 从A补回
-- A翻译腔 → 用B方式重写
+{fusion_rules}
 
 直接输出融合后译文。"""
 
@@ -667,7 +697,8 @@ class ChiefEditorAgent(BaseAgent):
         )
         return AgentResult(
             success=True,
-            data={"fused_text": text, "chapter_id": chapter_id, "chapter_title": chapter_title},
+            data={"fused_text": text, "chapter_id": chapter_id,
+                  "chapter_title": chapter_title, "version_count": len(versions)},
             context=ctx,
         )
 
