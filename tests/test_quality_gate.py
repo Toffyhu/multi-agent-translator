@@ -123,7 +123,7 @@ result = gate.run(SRC_MULTI, GOOD_MULTI)
 check("两段全通过", result.total_segments == 2 and result.all_passed)
 
 result = gate.run(SRC_MULTI, GOOD)  # 译文只有1段，源2段
-check("段落错位有警告", any("不对齐" in w for w in result.chapter_issues),
+check("段落错位有警告", any("段落数不一致" in w for w in result.chapter_issues),
       f"issues={result.chapter_issues}")
 
 # ═══════════════════════════════════════════
