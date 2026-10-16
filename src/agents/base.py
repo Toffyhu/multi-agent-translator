@@ -8,13 +8,41 @@ v0.2.0: Agent基础设施从 agent_core 继承
 
 from __future__ import annotations
 
+import logging
+import time
 from enum import Enum
 from typing import Optional
+
+from openai import (
+    APIConnectionError,
+    APIStatusError,
+    APITimeoutError,
+    InternalServerError,
+    RateLimitError,
+)
 
 from agent_core.base import BaseAgent as CoreBaseAgent, AgentContext, AgentResult
 from agent_core import ModelRegistry
 
 from src.assets.schema import AssetStore
+
+logger = logging.getLogger(__name__)
+
+# ── LLM 调用韧性参数 ──
+# 免费档/共享端点瞬时故障(500/502/503/429/超时)高发，一次抖动不该毁掉
+# 整轮20分钟的流水线：指数退避重试，最多4次尝试。
+LLM_MAX_RETRIES = 3
+LLM_BACKOFF_BASE = 2.0  # 秒：2s → 4s → 8s
+
+
+def _is_transient_llm_error(exc: Exception) -> bool:
+    """判断是否为可重试的瞬时性错误"""
+    if isinstance(exc, (APIConnectionError, APITimeoutError,
+                        RateLimitError, InternalServerError)):
+        return True
+    if isinstance(exc, APIStatusError):
+        return exc.status_code in (429, 500, 502, 503, 504)
+    return False
 
 
 class PipelineMode(str, Enum):
@@ -96,6 +124,39 @@ class BaseAgent(CoreBaseAgent):
 
         return system_prompt
 
+    def _call_llm(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        scenario: str = "default",
+        temperature: float = 0.3,
+        max_tokens: int = 4096,
+    ):
+        """LLM统一接口 — 瞬时故障指数退避重试外壳
+
+        v0.2.0: _call_llm主体(客户端获取/知识注入/成本记录)已移入
+        agent_core.BaseAgent，此处仅包装韧性重试：
+        免费档/共享端点的500/429/超时不该杀死整轮20分钟的流水线。
+        """
+        for attempt in range(LLM_MAX_RETRIES + 1):
+            try:
+                return super()._call_llm(
+                    system_prompt, user_prompt,
+                    scenario=scenario,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                )
+            except Exception as e:
+                if not _is_transient_llm_error(e) or attempt == LLM_MAX_RETRIES:
+                    raise
+                wait = LLM_BACKOFF_BASE ** attempt
+                logger.warning(
+                    "[%s] LLM瞬时故障(%s)，第%d/%d次重试，%.0fs后重发 | 场景=%s",
+                    self.agent_name, type(e).__name__,
+                    attempt + 1, LLM_MAX_RETRIES, wait, scenario,
+                )
+                time.sleep(wait)
+        raise RuntimeError("unreachable")  # pragma: no cover
 
 __all__ = [
     "BaseAgent",
