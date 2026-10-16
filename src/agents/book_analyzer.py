@@ -242,8 +242,9 @@ class BookAnalyzerAgent(BaseAgent):
                 chapter_id=ch["chapter_id"],
                 title=ch.get("title", ""),
                 word_count=ch.get("word_count", 0),
-                character_states=ch.get("character_states", {}),
-                key_events=ch.get("key_events", []),
+                character_states=self._normalize_character_states(
+                    ch.get("character_states", {})),
+                key_events=self._normalize_key_events(ch.get("key_events", [])),
                 foreshadowing_in=foreshadowing_in,
                 foreshadowing_out=foreshadowing_out,
             ))
@@ -269,6 +270,71 @@ class BookAnalyzerAgent(BaseAgent):
             chapters=chapters,
             foreshadowing_graph=foreshadowing_graph,
         )
+
+    @staticmethod
+    def _normalize_character_states(raw) -> dict[str, str]:
+        """归一化人物状态快照为 dict[str, str]
+
+        不同模型输出格式不一：
+        - qwen:  {"old_man": "疲惫但敏锐"}                      ← 标准
+        - glm:   {"old_man": {"description": "疲惫但敏锐"}}      ← 值包了一层
+        - glm:   [{"name": "old_man", "state": {...}}]          ← 整个是列表
+        统一压平成 {人名: 状态字符串}
+        """
+        if not isinstance(raw, (dict, list)):
+            return {}
+        # 列表格式 → 先转成 name→value 字典
+        if isinstance(raw, list):
+            converted = {}
+            for item in raw:
+                if isinstance(item, dict):
+                    name = item.get("name") or item.get("character") or item.get("人物")
+                    if name:
+                        value = (item.get("description") or item.get("state")
+                                 or item.get("status") or item.get("状态"))
+                        converted[str(name)] = value if value is not None else item
+            raw = converted
+        # 值格式归一：dict/list 值压平成字符串
+        normalized = {}
+        for name, value in raw.items():
+            normalized[str(name)] = BookAnalyzerAgent._flatten_to_str(value)
+        return normalized
+
+    @staticmethod
+    def _flatten_to_str(value) -> str:
+        """把任意嵌套结构压平成可读字符串"""
+        if value is None:
+            return ""
+        if isinstance(value, str):
+            return value
+        if isinstance(value, dict):
+            # 优先取常见语义键
+            for key in ("description", "state", "status", "summary", "text"):
+                if key in value:
+                    return BookAnalyzerAgent._flatten_to_str(value[key])
+            # 否则拼接所有字符串值
+            parts = [BookAnalyzerAgent._flatten_to_str(v) for v in value.values()]
+            return "；".join(p for p in parts if p)
+        if isinstance(value, list):
+            parts = [BookAnalyzerAgent._flatten_to_str(v) for v in value]
+            return "；".join(p for p in parts if p)
+        return str(value)
+
+    @staticmethod
+    def _normalize_key_events(raw) -> list[str]:
+        """归一化关键事件为 list[str]（容忍 [{event: ...}] 格式）"""
+        if not isinstance(raw, list):
+            return []
+        events = []
+        for item in raw:
+            if isinstance(item, str):
+                events.append(item)
+            elif isinstance(item, dict):
+                for key in ("event", "description", "summary", "text"):
+                    if key in item:
+                        events.append(BookAnalyzerAgent._flatten_to_str(item[key]))
+                        break
+        return events
 
     def _check_completeness(self, analysis: BookAnalysis, chapters: list[dict]) -> list[str]:
         """检查分析完整性"""

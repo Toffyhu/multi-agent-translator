@@ -225,7 +225,23 @@ class TranslationPipeline:
 
         # 优先使用传入的章节（含content），回退到分析阶段的章节信息
         if not chapters:
-            chapters = prep_result.data.get("chapters", [])
+            analysis_chapters = prep_result.data.get("chapters", [])
+            if len(analysis_chapters) == 1:
+                # 单章文本（短篇小说）：全文作为一章，content来自源文本
+                ch = analysis_chapters[0]
+                chapters = [{
+                    "chapter_id": ch.get("chapter_id", 1),
+                    "title": ch.get("title") or title,
+                    "content": source_text,
+                }]
+            else:
+                # 多章/无分析结果：整体作为单章（精确切分需调用方传入含content的chapters）
+                chapters = [{"chapter_id": 1, "title": title, "content": source_text}]
+                if len(analysis_chapters) > 1:
+                    self.tracker.log(
+                        "translation",
+                        f"分析到{len(analysis_chapters)}章但未提供章节内容，按单章处理",
+                    )
 
         # ─── 阶段1：初译 ───
         trans_result = await self._run_translation(chapters, source_lang, target_lang)
@@ -544,16 +560,24 @@ class TranslationPipeline:
             if not trans_text:
                 continue
 
+            # V2：母语自然版（表达面的目标函数：像中文作家）
             result = rewriter.rewrite(
                 source_text=chapter_text,
                 translator_output=trans_text,
                 style_hint="让文字像中国作家写的一样自然",
+            )
+            # V3：青年归化版（推论三：归化变体并行——另一种读者画像）
+            result_v3 = rewriter.rewrite(
+                source_text=chapter_text,
+                translator_output=trans_text,
+                style_hint="面向青年读者的归化风格：节奏明快、对白鲜活、长句拆短",
             )
             rewrites.append({
                 "chapter_id": trans_item.get("chapter_id"),
                 "title": trans_item.get("title", ""),
                 "original": trans_text,
                 "rewrite": result.data.get("rewritten_text", ""),
+                "rewrite_v3": result_v3.data.get("rewritten_text", ""),
             })
 
         return StageResult(
@@ -582,6 +606,7 @@ class TranslationPipeline:
 
             rw = next((r for r in rewrites if r.get("chapter_id") == chapter_id), None)
             v2 = rw.get("rewrite", "") if rw else ""
+            v3 = rw.get("rewrite_v3", "") if rw else ""
 
             if not v1 or not v2:
                 fused_chapters.append({
@@ -591,17 +616,37 @@ class TranslationPipeline:
                 })
                 continue
 
-            result = self.chief_editor.fusion_mode(
-                chapter_id=chapter_id,
-                chapter_title=trans_item.get("title", ""),
-                v1_direct=v1, v2_rewrite=v2,
-                style_note=f"目标语言: {target_lang}",
-            )
+            if v3:
+                # N版路径（理论推论一/二）：并行三目标函数 → 逐句择优
+                versions = [
+                    {"name": "A", "label": "直译", "text": v1},
+                    {"name": "B", "label": "再创·母语自然", "text": v2},
+                    {"name": "C", "label": "再创·青年归化", "text": v3},
+                ]
+                result = self.chief_editor.fusion_mode(
+                    chapter_id=chapter_id,
+                    chapter_title=trans_item.get("title", ""),
+                    versions=versions,
+                    style_note=f"目标语言: {target_lang}",
+                )
+                fusion_note = "V1直译 + V2母语 + V3青年归化 → N版融合(逐句择优)"
+                version_count = result.data.get("version_count", 3)
+            else:
+                result = self.chief_editor.fusion_mode(
+                    chapter_id=chapter_id,
+                    chapter_title=trans_item.get("title", ""),
+                    v1_direct=v1, v2_rewrite=v2,
+                    style_note=f"目标语言: {target_lang}",
+                )
+                fusion_note = "V1直译 + V2再创 → 主编融合"
+                version_count = result.data.get("version_count", 2)
+
             fused_chapters.append({
                 "chapter_id": chapter_id,
                 "translation": v1, "rewrite": v2,
                 "fused": result.data.get("fused_text", v1),
-                "fusion_note": "V1直译 + V2再创 → 主编融合",
+                "fusion_note": fusion_note,
+                "version_count": version_count,
             })
 
         return StageResult(
@@ -658,6 +703,7 @@ class TranslationPipeline:
         gated_chapters = []
         total_segments = total_passed = total_fixed = total_remaining = 0
         total_initial_pass = 0
+        failure_details: list[str] = []
 
         for tc in fused_chapters:
             chapter_id = tc.get("chapter_id", 0)
@@ -677,6 +723,16 @@ class TranslationPipeline:
             total_fixed += result.fixed_segments
             total_remaining += result.remaining_failures
             total_initial_pass += round(result.initial_pass_rate * result.total_segments)
+
+            # 段落级诊断明细（遗留失败段）
+            for sc in result.scores:
+                if not sc.passed:
+                    issue_bits = "; ".join(
+                        f"{i.check}[{i.severity}]:{i.detail[:40]}" for i in sc.issues[:3]
+                    )
+                    failure_details.append(
+                        f"章{chapter_id}段{sc.index}(score={sc.score:.2f}): {issue_bits}"
+                    )
 
             # 用门槛后的段落文本重建章节
             final_text = "\n\n".join(sc.target for sc in result.scores) or fused
@@ -699,6 +755,9 @@ class TranslationPipeline:
             f"遗留{total_remaining}段"
         )
         self.tracker.log("quality_gate", summary)
+        # 明细日志（最多5条，避免刷屏）
+        for detail in failure_details[:5]:
+            self.tracker.log("quality_gate", f"遗留失败段 — {detail}")
 
         return StageResult(
             stage=PipelineStage.QUALITY_GATE, success=True,

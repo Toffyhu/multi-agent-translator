@@ -130,7 +130,11 @@ class SegmentQualityGate:
     # ───────────────────────────────────────────
 
     def evaluate(self, source_text: str, translation: str) -> list[SegmentScore]:
-        """单轮评估：逐段打分（不重试）"""
+        """单轮评估：逐段打分（不重试）
+
+        段落对齐策略：数量一致时1:1配对；不一致时按累计字符比例对齐
+        （源文被压成单段而译文多段，或反之，均按比例分配源文跨度）。
+        """
         src_segs = self._split_segments(source_text)
         tgt_segs = self._split_segments(translation)
         if not tgt_segs:
@@ -143,7 +147,7 @@ class SegmentQualityGate:
                 )]
             return []
         scores = []
-        for i, (s, t) in enumerate(zip(src_segs, tgt_segs)):
+        for i, (s, t) in enumerate(self._align_segments(src_segs, tgt_segs)):
             scores.append(self._evaluate_segment(i, s, t))
         return scores
 
@@ -168,10 +172,8 @@ class SegmentQualityGate:
         scores = self.evaluate(source_text, translation)
 
         if src_segs and tgt_segs and len(src_segs) != len(tgt_segs):
-            ratio = len(tgt_segs) / max(len(src_segs), 1)
             chapter_issues.append(
-                f"段落数量不对齐: 源{len(src_segs)}段 / 译{len(tgt_segs)}段 "
-                f"(比例{ratio:.2f})，按索引配对评估"
+                f"段落数不一致(源{len(src_segs)}/译{len(tgt_segs)})，已按字符比例对齐"
             )
         initial_pass = sum(1 for sc in scores if sc.passed)
         initial_rate = initial_pass / max(len(scores), 1)
@@ -227,11 +229,44 @@ class SegmentQualityGate:
     # ──────────────────────────────────────────────
 
     def _split_segments(self, text: str) -> list[str]:
-        """按段落切分（空段丢弃）"""
+        """按段落切分（只按空行分段；段内硬换行不拆；markdown标题行剥离）"""
         if not text:
             return []
-        paras = re.split(r"\n\s*\n|\n", text)
-        return [p.strip() for p in paras if p.strip()]
+        paras = re.split(r"\n\s*\n", text)
+        return [p.strip() for p in paras
+                if p.strip() and not p.strip().startswith("#")]
+
+    def _align_segments(
+        self, src_segs: list[str], tgt_segs: list[str],
+    ) -> list[tuple[str, str]]:
+        """对齐源文与译文段落
+
+        - 数量一致：1:1配对
+        - 不一致：按译文段落的字符占比，从源文切出对应比例的跨度
+          （解决"源文被压成单段/译文多行"的错配——整章源文配第一段
+          译文会必然误漏译误报）
+        """
+        if len(src_segs) == len(tgt_segs):
+            return list(zip(src_segs, tgt_segs))
+        if not src_segs:
+            return [("", t) for t in tgt_segs]
+
+        src_total = sum(len(s) for s in src_segs)
+        tgt_total = sum(len(t) for t in tgt_segs) or 1
+        pairs: list[tuple[str, str]] = []
+        cursor = 0.0  # 源文字符游标（浮点，按比例推进）
+        for t in tgt_segs:
+            span = (len(t) / tgt_total) * src_total
+            start, end = int(cursor), int(cursor + span)
+            covered, acc = [], 0
+            for s in src_segs:
+                seg_start, seg_end = acc, acc + len(s)
+                acc = seg_end
+                if seg_end > start and seg_start < end:
+                    covered.append(s)
+            pairs.append(("\n\n".join(covered), t))
+            cursor += span
+        return pairs
 
     def _evaluate_segment(self, index: int, source: str, target: str) -> SegmentScore:
         issues: list[SegmentIssue] = []
