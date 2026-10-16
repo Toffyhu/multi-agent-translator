@@ -275,6 +275,8 @@ class TranslationPipeline:
             translated_chapters = fusion_result.data.get("fused_chapters", [])
             translated_texts = [tc.get("fused", tc.get("translation", ""))
                               for tc in translated_chapters]
+            if on_stage_complete:
+                on_stage_complete(PipelineStage.FUSION, fusion_result)
         elif self.mode.use_back_translation_verify:
             # 法律模式：回译验证
             fusion_result = self._run_back_translation_verify(
@@ -286,6 +288,8 @@ class TranslationPipeline:
             translated_chapters = fusion_result.data.get("verified_chapters", [])
             translated_texts = [tc.get("verified", tc.get("translation", ""))
                               for tc in translated_chapters]
+            if on_stage_complete:
+                on_stage_complete(PipelineStage.FUSION, fusion_result)
         else:
             translated_chapters = trans_result.data.get("translations", [])
             translated_texts = [tc.get("translation", "") for tc in translated_chapters]
