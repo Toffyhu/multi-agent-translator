@@ -907,8 +907,83 @@ Output JSON:
     # 工具方法
     # ═══════════════════════════════════════════
 
+    # ── 元话语剥离（模型无关的输出卫生）──
+    # 背景: qwen-plus 担任主编时在正文前输出审校说明("以下为统稿润色后的
+    # 第X章译文...✅...")，GLM 未出现——这类输出格式漂移是模型相关的，
+    # 必须工程级剥离而非依赖提示词。策略: 锚点定位优先(在响应中查找输入
+    # 译文首段文本，锚点之前即元话语)，启发式模式兜底。
+
+    _META_PREAMBLE_RE = re.compile(
+        r"^(以下为|以下是|下面是|说明[：:]|审校说明|统稿说明|润色说明|.*审校原则)"
+    )
+    _META_TAIL_RE = re.compile(
+        r"^(以上为|以上就是|以上即|说明[：:]|审校说明|统稿说明)"
+    )
+
+    def _strip_meta_preamble(self, response: str, chapter: dict) -> str:
+        """剥离主编响应中的元话语（头部前缀为主，尾部备注兜底）"""
+        text = response.strip()
+        if not text:
+            return text
+
+        translation = (chapter.get("translation")
+                       or chapter.get("raw_translation") or "")
+        # ── 锚点定位：输入译文首行前25字在响应中的位置 ──
+        src_first = next(
+            (ln.strip() for ln in translation.split("\n") if ln.strip()), "")
+        if len(src_first) >= 15:
+            key = src_first[:25]
+            # 锚点验证：锚点之前的前言须含元话语特征（说明用语/清单/引导冒号），
+            # 防止把"正文中的偶然重复短语"误当锚点
+            start = 0
+            while True:
+                idx = text.find(key, start)
+                if idx == -1:
+                    break
+                if idx > 0:
+                    pre = text[:idx].rstrip()
+                    cand = text[idx:]
+                    # 安全阀: 剥离结果过短(退化片段)则视为误命中
+                    if len(cand) >= max(50, 0.1 * len(text)):
+                        if (self._META_PREAMBLE_RE.search(pre) or "✅" in pre
+                                or pre.endswith(("：", ":"))):
+                            return self._strip_meta_tail(cand)
+                start = idx + 1
+
+        # ── 启发式兜底：逐行剥离元话语/清单/以冒号结尾的引导行 ──
+        lines = text.split("\n")
+        i, stripping = 0, False
+        while i < len(lines):
+            ln = lines[i].strip()
+            if not ln:
+                i += 1
+                continue
+            if self._META_PREAMBLE_RE.match(ln):
+                stripping = True
+                i += 1
+                continue
+            if stripping and (ln.startswith(("✅", "•", "-", "*", "·"))
+                              or ln.endswith(("：", ":"))):
+                i += 1
+                continue
+            break
+        stripped = "\n".join(lines[i:]) if stripping else text
+        return self._strip_meta_tail(stripped)
+
+    def _strip_meta_tail(self, text: str) -> str:
+        """剥离尾部备注（'以上为...'等）"""
+        lines = text.rstrip().split("\n")
+        while lines:
+            ln = lines[-1].strip()
+            if ln and self._META_TAIL_RE.match(ln):
+                lines.pop()
+            else:
+                break
+        return "\n".join(lines).rstrip()
+
     def _parse_edit_response(self, response: str, chapter: dict) -> dict:
         """解析统稿响应"""
+        response = self._strip_meta_preamble(response, chapter)
         changes = []
         term_updates = []
         violations = []
