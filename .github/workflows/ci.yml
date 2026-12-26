@@ -16,10 +16,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install dependencies (including agent-core from GitHub)
+      - name: Install dependencies (agent-core is pulled from GitHub via pyproject)
         run: |
           python -m pip install --upgrade pip
-          pip install git+https://github.com/Toffyhu/agent-core.git
           pip install -e ".[dev]"
       - name: Run tests
         run: pytest tests/ -q
