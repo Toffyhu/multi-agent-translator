@@ -201,6 +201,17 @@ def _run_checks() -> bool:
     return FAIL == 0
 
 
+def test_cwd_independent_default_agent(monkeypatch, tmp_path):
+    """从任意工作目录实例化 Agent 都能正确找到默认 models.yaml。"""
+    monkeypatch.chdir(tmp_path)
+    class TAgent(BaseAgent):
+        agent_name = "t"
+        def execute(self, **kw): return None
+        def _default_prompt(self): return "s", "u"
+    a = TAgent()
+    assert a.registry is not None
+
+
 def test_all_checks():
     assert _run_checks(), f"{FAIL} 项断言失败"
 

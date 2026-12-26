@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import time
+from pathlib import Path
 from enum import Enum
 from typing import Optional
 
@@ -101,6 +102,13 @@ class BaseAgent(CoreBaseAgent):
             mode = PipelineMode(mode)
         elif mode is None:
             mode = PipelineMode.LITERARY
+        # cwd 无关性：底座默认读相对路径 config/models.yaml，从非仓库目录实例化时会 FileNotFoundError
+        if model_registry is None:
+            import os
+            if not os.path.exists("config/models.yaml"):
+                repo_models = Path(__file__).resolve().parents[2] / "config" / "models.yaml"
+                if repo_models.exists():
+                    model_registry = ModelRegistry(str(repo_models))
         super().__init__(
             model_registry=model_registry,
             asset_store=asset_store,
