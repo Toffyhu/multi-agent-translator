@@ -9,6 +9,7 @@
 """
 import sys
 import os
+import tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.utils.quality_gate import SegmentQualityGate, format_issues_for_retry
@@ -140,8 +141,9 @@ def _run_checks() -> bool:
     from src.assets.schema import AssetStore
     from src.agents.chief_editor import ChiefEditorAgent
 
-    registry = ModelRegistry('/workspace/workbuddy-literary-translator/config/models.yaml')
-    assets = AssetStore('/workspace/workbuddy-literary-translator/assets_store')
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    registry = ModelRegistry(os.path.join(repo_root, 'config', 'models.yaml'))
+    assets = AssetStore(tempfile.mkdtemp(prefix='tg_test_assets_'))
     editor = ChiefEditorAgent(registry, assets, mode='literary')
 
     captured = {}
