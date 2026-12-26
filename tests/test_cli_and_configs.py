@@ -107,3 +107,20 @@ def test_evidence_backed_pipeline_defaults(tmp_path):
     assert pipe.voice_guard is False
     assert pipe.defect_memory_enabled is False
     assert pipe.fusion_strategy == "sentence_mix"
+
+
+def test_default_yaml_quality_gate_actually_consumed(tmp_path):
+    import yaml as _yaml
+    from src.pipeline.orchestrator import TranslationPipeline
+    custom_cfg = _yaml.safe_load((ROOT / "config" / "default.yaml").read_text(encoding="utf-8"))
+    custom_cfg["stages"]["quality_gate"]["threshold"] = 0.88
+    custom_cfg["stages"]["quality_gate"]["max_rounds"] = 5
+    cf = tmp_path / "custom_default.yaml"
+    cf.write_text(_yaml.safe_dump(custom_cfg, allow_unicode=True), encoding="utf-8")
+    pipe = TranslationPipeline(
+        config_path=str(cf),
+        models_config_path=str(ROOT / "config" / "models_free_glm.yaml"),
+        assets_dir=str(tmp_path / "assets"),
+    )
+    thr, rounds, era_on = pipe._quality_gate_params()
+    assert thr == 0.88 and rounds == 5 and era_on is True

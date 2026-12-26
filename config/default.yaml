@@ -26,16 +26,14 @@ stages:
     context_window:
       prev_chapter_tail_tokens: 500
       next_chapter_head_tokens: 500
-    quality_gates:
-      - name: "term_compliance"
-        type: "deterministic"
-        threshold: 0.98  # 术语遵循率 > 98%
-      - name: "completeness"
-        type: "deterministic"
-        threshold: 0.98  # 漏译率 < 2%
-      - name: "basic_fluency"
-        type: "llm_scored"
-        threshold: 0.80  # 基础通顺度
+    # 注意：段落级质量门槛统一由下方 stages.quality_gate 驱动（0.98 虚假阈值已移除）
+
+  # ─── 阶段1.9: 段落级确定性质量门槛（真实被 _run_quality_gate 读取） ───
+  quality_gate:
+    enabled: true
+    threshold: 0.75          # 单段低于 0.75 触发带诊断书重译
+    max_rounds: 3            # 单段最多自动重译轮数
+    era_guard_literary: true  # 文学模式下确定性拦截网络流行语与元话语
 
   # ─── 阶段2: 统稿终审 ───
   editing:
@@ -82,6 +80,6 @@ assets:
 
 # ─── 输出配置 ───
 output:
-  formats: ["markdown", "docx", "pdf"]
+  formats: ["markdown"]  # 主入口 run_translation.py 直接交付 Markdown（PDF 可用外部排版工具生成）
   include_metadata: true
   include_diff: true  # 保留全链路版本对比

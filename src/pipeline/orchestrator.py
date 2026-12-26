@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+import os
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Optional, Callable
@@ -106,6 +107,12 @@ class TranslationPipeline:
         self.era_year = era_year
         self._voice_contract: str = ""
         self._defect_ledger = None
+        self.config_path = config_path
+        self.config: dict = {}
+        if config_path and os.path.exists(config_path):
+            import yaml
+            with open(config_path, encoding="utf-8") as _f:
+                self.config = yaml.safe_load(_f) or {}
         self.registry = ModelRegistry(models_config_path)
         self.assets = AssetStore(assets_dir)
         self.tracker = VersionTracker()
@@ -720,6 +727,15 @@ class TranslationPipeline:
             duration_seconds=time.time() - t0,
         )
 
+    def _quality_gate_params(self) -> tuple[float, int, bool]:
+        """从 config/default.yaml 的 stages.quality_gate 读取真实生效参数（未配置时回落默认值）。"""
+        cfg = getattr(self, "config", None) or {}
+        g = ((cfg.get("stages") or {}).get("quality_gate") or {}) if isinstance(cfg, dict) else {}
+        thr = float(g.get("threshold", 0.75))
+        rounds = int(g.get("max_rounds", 3))
+        era_on = bool(g.get("era_guard_literary", True)) and (self.mode == PipelineMode.LITERARY)
+        return thr, rounds, era_on
+
     def _run_quality_gate(
         self, chapters: list[dict], fused_chapters: list[dict],
         source_lang: str, target_lang: str,
@@ -742,10 +758,11 @@ class TranslationPipeline:
         except Exception:
             pass
 
+        g_thr, g_rounds, g_era = self._quality_gate_params()
         gate = SegmentQualityGate(
-            terminology=terminology, threshold=0.75, max_rounds=3,
+            terminology=terminology, threshold=g_thr, max_rounds=g_rounds,
             # 确定性网络梗拦截成本为零且仅在真正出现流行语时触发，与提示词层 voice_guard 解耦默认常开
-            era_guard=(self.mode == PipelineMode.LITERARY),
+            era_guard=g_era,
         )
         translator = ChapterTranslatorAgent(self.registry, self.assets, mode=self.mode)
         ledger = self._defect_ledger
