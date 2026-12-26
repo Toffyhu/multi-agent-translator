@@ -109,7 +109,8 @@ class TranslationPipeline:
         self._defect_ledger = None
         self.config_path = config_path
         self.config: dict = {}
-        if config_path and os.path.exists(config_path):
+        import os as _os
+        if config_path and _os.path.exists(config_path):
             import yaml
             with open(config_path, encoding="utf-8") as _f:
                 self.config = yaml.safe_load(_f) or {}
