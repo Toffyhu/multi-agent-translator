@@ -94,9 +94,9 @@ class TranslationPipeline:
         config_path: str = "config/default.yaml",
         models_config_path: str = "config/models.yaml",
         assets_dir: str = "./assets_store",
-        voice_guard: bool = True,
-        defect_memory: bool = True,
-        fusion_strategy: str = "paragraph_coherent",
+        voice_guard: bool = False,
+        defect_memory: bool = False,
+        fusion_strategy: str = "sentence_mix",
         era_year: Optional[int] = None,
     ):
         self.mode = mode
@@ -744,7 +744,8 @@ class TranslationPipeline:
 
         gate = SegmentQualityGate(
             terminology=terminology, threshold=0.75, max_rounds=3,
-            era_guard=(self.mode == PipelineMode.LITERARY and self.voice_guard),
+            # 确定性网络梗拦截成本为零且仅在真正出现流行语时触发，与提示词层 voice_guard 解耦默认常开
+            era_guard=(self.mode == PipelineMode.LITERARY),
         )
         translator = ChapterTranslatorAgent(self.registry, self.assets, mode=self.mode)
         ledger = self._defect_ledger
@@ -844,8 +845,11 @@ class TranslationPipeline:
         if ledger is not None:
             try:
                 import os
-                ledger_path = os.path.join(getattr(self.assets, "base_dir", "./assets_store"), "defect_memory.json")
-                ledger.save(ledger_path)
+                base_dir = getattr(self.assets, "base_dir", "./assets_store")
+                if not isinstance(base_dir, (str, os.PathLike)):
+                    base_dir = "./assets_store"
+                os.makedirs(base_dir, exist_ok=True)
+                ledger.save(os.path.join(base_dir, "defect_memory.json"))
             except Exception:
                 pass
 

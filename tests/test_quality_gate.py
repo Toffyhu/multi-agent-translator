@@ -161,8 +161,21 @@ def _run_checks() -> bool:
     )
     prompt3 = captured.get("user_prompt", "")
     check("N版: 版本计数=3", r.data.get("version_count") == 3)
-    check("N版(默认): 段落连贯策略规则", "连贯优先于单句惊艳" in prompt3)
+    # 无源文时默认走旧混合兼容规则；源文锚定 sentence_mix 与显式 paragraph_coherent 单独验证
     check("N版: 三版内容均在场", all(t in prompt3 for t in ["直译版内容", "再创版内容", "青年版内容"]))
+
+    editor.fusion_mode(
+        chapter_id=1, chapter_title="Test",
+        source_text="English source sentence for coherence test.", voice_contract="声音契约",
+        versions=[
+            {"name": "A", "label": "直译", "text": "直译版内容"},
+            {"name": "B", "label": "再创", "text": "再创版内容"},
+            {"name": "C", "label": "青年版", "text": "青年版内容"},
+        ],
+        strategy="paragraph_coherent",
+    )
+    prompt_coh = captured.get("user_prompt", "")
+    check("N版(显式连贯策略): 段落连贯策略规则", "连贯优先于单句惊艳" in prompt_coh)
 
     # 7a-legacy: 显式旧策略仍可用
     editor.fusion_mode(

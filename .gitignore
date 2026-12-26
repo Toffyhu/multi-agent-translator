@@ -9,3 +9,8 @@ build/
 .env
 .DS_Store
 assets_store/
+output/
+.temp_assets/
+MagicMock/
+__pycache__/
+benchmarks/.cache/

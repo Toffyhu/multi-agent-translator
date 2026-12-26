@@ -1,23 +1,30 @@
-"""多智能体翻译流水线 — Translation Pipeline
+"""多智能体文学翻译流水线
 
-基于Hermes框架的出版级翻译质控系统。
-5 Agent + 全局资产底座 + 五阶段流水线 + 术语校验引擎。
-
-Author: WorkBuddy量化工场
+惰性导出：仅在真正访问流水线类时才加载 agent_core / 重依赖，
+使 src.utils 下的确定性工具（质量门槛、声音契约、分块）可独立零重依赖使用。
 """
 
-from src.assets.schema import AssetStore
-from src.assets.term_enforcer import TermEnforcer
-from src.models.registry import ModelRegistry
-from src.pipeline.orchestrator import TranslationPipeline, PipelineStage, PipelineResult
+from __future__ import annotations
 
-__version__ = "0.1.0"
+__version__ = "0.3.0"
 
-__all__ = [
-    "AssetStore",
-    "TermEnforcer",
-    "ModelRegistry",
-    "TranslationPipeline",
-    "PipelineStage",
-    "PipelineResult",
-]
+_LAZY_EXPORTS = {
+    "AssetStore": ("src.assets.schema", "AssetStore"),
+    "TermEnforcer": ("src.assets.term_enforcer", "TermEnforcer"),
+    "ModelRegistry": ("src.models.registry", "ModelRegistry"),
+    "TranslationPipeline": ("src.pipeline.orchestrator", "TranslationPipeline"),
+    "PipelineStage": ("src.pipeline.orchestrator", "PipelineStage"),
+    "PipelineResult": ("src.pipeline.orchestrator", "PipelineResult"),
+}
+
+__all__ = list(_LAZY_EXPORTS)
+
+
+def __getattr__(name: str):
+    if name in _LAZY_EXPORTS:
+        import importlib
+        mod_name, attr = _LAZY_EXPORTS[name]
+        val = getattr(importlib.import_module(mod_name), attr)
+        globals()[name] = val
+        return val
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

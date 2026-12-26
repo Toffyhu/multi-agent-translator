@@ -1,0 +1,24 @@
+{
+  "brothers": {
+    "file": "brothers_anderson_excerpt.txt",
+    "title": "Brothers (Excerpt)",
+    "author": "Sherwood Anderson",
+    "era_year": 1921,
+    "aliases": [
+      "brothers[2]",
+      "anderson"
+    ]
+  },
+  "free_mans_worship": {
+    "file": "free_mans_worship_russell_excerpt.txt",
+    "title": "A Free Man's Worship (Excerpt)",
+    "author": "Bertrand Russell",
+    "era_year": 1903,
+    "aliases": [
+      "free mans worship",
+      "free man's worship",
+      "worship",
+      "russell"
+    ]
+  }
+}

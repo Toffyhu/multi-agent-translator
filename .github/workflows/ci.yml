@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install dependencies (including agent-core from GitHub)
+        run: |
+          python -m pip install --upgrade pip
+          pip install git+https://github.com/Toffyhu/agent-core.git
+          pip install -e ".[dev]"
+      - name: Run tests
+        run: pytest tests/ -q
+      - name: Smoke-check CLI help and bundled corpus
+        run: |
+          python run_translation.py --help > /dev/null
+          python -c "from run_translation import load_story; assert len(load_story('BROTHERS[2]')['text']) > 2000"

@@ -664,7 +664,7 @@ class ChiefEditorAgent(BaseAgent):
         style_note: str = "", max_version_chars: int = 8000,
         versions: list[dict] | None = None,
         source_text: str = "", voice_contract: str = "",
-        strategy: str = "paragraph_coherent",
+        strategy: str = "sentence_mix",
         negative_memory: str = "", max_block_chars: int = 4200,
     ) -> AgentResult:
         """融合模式：N版 → Fused
@@ -672,8 +672,8 @@ class ChiefEditorAgent(BaseAgent):
         Args:
             versions: [{"name": "A", "label": "直译", "text": ...}, ...]
             source_text: 英文原文（强烈建议提供；早期版本不提供导致融合器盲拼）
-            strategy: "paragraph_coherent"（源文锚定+段落/语义块连贯择版，默认）
-                      或 "sentence_mix"（早期"逐句跨版本混搭"，保留用于对照实验）
+            strategy: "sentence_mix"（默认：源文锚定逐句择优；回测中优于纯连贯策略）
+                      或 "paragraph_coherent"（连贯+声音契约策略，用于消融对照）
             voice_contract: 作者声音契约（约束语域、节奏与禁现代网络梗）
             max_version_chars: 已废弃（不再截断，仅保留签名向后兼容）
             max_block_chars: 长文本融合时按源文块切分的最大源文字符数（零丢失分块）

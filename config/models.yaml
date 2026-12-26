@@ -6,7 +6,7 @@
 # - Kimi K2（月之暗面，200万token长上下文）
 # - GLM-4.6（智谱，工具调用稳定）
 
-# 全局默认（使用阿里云免费额度）
+# 全局默认（cost_per_1k_* 为 USD 参考估算价，请以厂商实时账单为准；0 仅代表免费档，不代表永久免费）
 default_provider: aliyun
 default_temperature: 0.3
 default_max_tokens: 4096
@@ -40,7 +40,7 @@ providers:
       # ── Qwen系列（每款100万免费token，使用正确模型ID） ──
       qwen-max:
         id: "qwen-max"
-        context_window: 1048576
+        context_window: 32768
         cost_per_1k_input: 0.00000
         cost_per_1k_output: 0.00000
         tags: [free-tier, reasoning, long-context, chinese-best]
@@ -58,27 +58,6 @@ providers:
         cost_per_1k_input: 0.00000
         cost_per_1k_output: 0.00000
         tags: [free-tier, fastest, cheap]
-        free_tier: "100万token"
-      qwen-max:
-        id: "qwen-max"
-        context_window: 32768
-        cost_per_1k_input: 0.00000
-        cost_per_1k_output: 0.00000
-        tags: [free-tier, reasoning, chinese]
-        free_tier: "100万token"
-      qwen-plus:
-        id: "qwen-plus"
-        context_window: 131072
-        cost_per_1k_input: 0.00000
-        cost_per_1k_output: 0.00000
-        tags: [free-tier, fast, cheap]
-        free_tier: "100万token"
-      qwen-turbo:
-        id: "qwen-turbo"
-        context_window: 131072
-        cost_per_1k_input: 0.00000
-        cost_per_1k_output: 0.00000
-        tags: [free-tier, fastest]
         free_tier: "100万token"
       qwen-mt-plus:
         id: "qwen-mt-plus"
@@ -184,27 +163,28 @@ providers:
 #   复杂/法律/文学  → Qwen-MAX（强推理，适合高难度）
 #   简单/快速类任务 → Qwen-Turbo（最快，适合短文本）
 agent_model_mapping:
-  book_analyzer:        # ①全书分析（需要1M长上下文+深度分析——用MAX）
+  book_analyzer:        # ①全书分析（长上下文+深度分析）
     primary: "aliyun/qwen-max"
-    fallback: "aliyun/qwen-plus"
+    fallback: "zhipu/glm-4-flash"
     rationale: >
       全书分析仅跑一次，需要1M上下文。qwen-max推理能力强。
 
-  term_stylist:          # ②术语风格·知识萃取（短文本·低精度要求→GLM免费）
-    primary: "zhipu/glm-4-flash"    # 知识萃取用GLM（免费，大批量无所谓）
+  term_stylist:          # ②术语风格·知识萃取（短文本·低精度要求→低成本备选）
+    primary: "zhipu/glm-4-flash"    # 知识萃取用GLM（低成本，适合大批量处理）
     fallback: "aliyun/qwen-turbo"   # GLM出问题时切turbo
     rationale: >
       术语分析和知识萃取是批量任务，不需要最高精度。
-      GLM-4-Flash免费无额度限制，适合大规模知识库学习。
+      GLM-4-Flash成本低，适合大批量知识萃取；免费额度与限流以智谱官方规则为准。
 
   chapter_translator:    # ③分章翻译（按场景自动切换模型）
     default: "aliyun/qwen-plus"       # 默认/学术：PLUS（精准专业）
     legal: "aliyun/qwen-max"          # 法律：MAX（措辞严谨）
     literary: "aliyun/qwen-max"       # 文学：MAX（创作力强）
-    compare: "zhipu/glm-4-flash"      # 跨模型对照：GLM（免费备选）
+    compare: "zhipu/glm-4-flash"      # 跨模型对照：GLM（备选）
     bulk: "zhipu/glm-4-flash"         # 大批量/科普：GLM（免费，不限量）
     terminology_heavy: "aliyun/qwen-plus"  # 术语密集型：PLUS
     easy: "aliyun/qwen-turbo"         # 简单叙述：TURBO（最快）
+    fallback: "zhipu/glm-4-flash"     # 跨厂商兜底：阿里云 key 失效/欠费时切换智谱
     rationale: >
       主力用qwen-plus，均衡速度与质量（token消耗约max的1/10）。
       简单的叙述章节用qwen-turbo最省。
@@ -212,25 +192,22 @@ agent_model_mapping:
 
   chief_editor:          # ④主编终审（按场景选模型）
     primary: "aliyun/qwen-plus"       # 法律/精准审核：PLUS
-    fallback: "zhipu/glm-4-flash"     # 科普/草稿审核：GLM免费
+    fallback: "zhipu/glm-4-flash"     # 科普/草稿审核：GLM低成本
     rationale: >
       编辑任务主要是修正代词/标点等表层问题，plus足够。
       不需要max的深度推理。
 
   rewriter:              # ⑤再创重述（创造性写作）
     primary: "aliyun/qwen-plus"
-    fallback: "aliyun/qwen-turbo"
+    fallback: "zhipu/glm-4-flash"
     rationale: >
       再创重述需要文学创造力，plus的创意能力优于flash。
 
   fact_checker:          # ⑥事实核查（人名地名数字校验）
     primary: "aliyun/qwen-plus"       # 核心核查：PLUS
-    fallback: "zhipu/glm-4-flash"     # 批量核查：GLM免费
+    fallback: "zhipu/glm-4-flash"     # 批量核查：GLM低成本
 
-  knowledge_extractor:   # ⑦知识萃取（IMA库学习/术语提取/技能生成）
-    primary: "zhipu/glm-4-flash"      # 萃取用GLM（免费，适合大规模循环）
+  knowledge_extractor:   # ⑦知识萃取（术语提取/技能生成）
+    primary: "zhipu/glm-4-flash"      # 萃取用GLM（低成本，适合大规模循环）
     rationale: >
-      知识萃取是大规模批量任务（如IMA知识库学习），
-      不需要最高翻译精度，GLM免费+无额度限制，最适合这类场景。
-    rationale: >
-      常规核查plus足够。大段批量核查需要max的1M上下文。
+      知识萃取是大规模批量任务，不需要最高翻译精度，GLM成本低；免费额度与限流以官方规则为准。
