@@ -69,13 +69,8 @@ class ChiefEditorAgent(BaseAgent):
         total_violations = 0
 
         for i, ch in enumerate(chapter_translations):
-            prev_translation = (
-                chapter_translations[i - 1]["translation"][-300:] if i > 0 else ""
-            )
-            next_translation = (
-                chapter_translations[i + 1]["translation"][:300]
-                if i < len(chapter_translations) - 1 else ""
-            )
+            prev_translation = self._working_draft(chapter_translations[i - 1])[-300:] if i > 0 else ""
+            next_translation = self._working_draft(chapter_translations[i + 1])[:300] if i < len(chapter_translations) - 1 else ""
             result = self._edit_chapter(
                 ch, prev_translation, next_translation,
                 style_manual, terminology, book_analysis,
@@ -106,14 +101,44 @@ class ChiefEditorAgent(BaseAgent):
             context=self._last_context,
         )
 
+    @staticmethod
+    def _working_draft(chapter: dict) -> str:
+        """当前工作稿优先级：edited > fused > verified > translation(V1)"""
+        return (
+            chapter.get("edited") or chapter.get("fused") or chapter.get("verified")
+            or chapter.get("translation") or chapter.get("raw_translation") or ""
+        )
+
     def _edit_chapter(
         self, chapter: dict, prev_translation: str, next_translation: str,
         style_manual, terminology, book_analysis,
     ) -> dict:
-        """统稿单个章节 — 模式感知提示词"""
-        # 提取原文（法律/学术模式编辑器需要原文对照）
-        source = chapter.get("source_text", chapter.get("original", ""))
-        translation = chapter.get("translation", chapter.get("raw_translation", ""))
+        """统稿单个章节 — 超长自动按源文配对分块，零截断"""
+        from src.utils.text_blocks import align_multi_blocks
+
+        source = chapter.get("source_text") or chapter.get("original") or ""
+        translation = self._working_draft(chapter)
+
+        # 超长章节按块统稿后顺序拼接，避免单次8192 token截断后半章
+        blocks = align_multi_blocks(source, [translation], max_source_chars=4200) \
+            if source and (len(source) > 6000 or len(translation) > 5000) else []
+        if len(blocks) > 1:
+            parts, last = [], None
+            for i, (sb, (tb,)) in enumerate(blocks):
+                sub = dict(chapter)
+                sub["source_text"] = sb
+                sub["fused"] = tb
+                sub["translation"] = tb
+                r = self._edit_chapter(sub, prev_translation if i == 0 else "", "", style_manual, terminology, book_analysis)
+                parts.append(r.get("edited", ""))
+                last = r
+            out = dict(last or {})
+            out.update({"chapter_id": chapter.get("chapter_id"), "title": chapter.get("title", chapter.get("chapter_title", "")),
+                        "edited": "\n\n".join(p for p in parts if p), "translation": "\n\n".join(p for p in parts if p),
+                        "source_text": source, "fused": chapter.get("fused", "")})
+            return out
+        chapter = dict(chapter)
+        chapter["translation"] = translation
         v2_compare = chapter.get("v2_compare", "")
         # 双直译融合标记：V2版存在 → 编辑时同时对比V1和V2
         chapter["_v2_for_prompt"] = v2_compare
@@ -179,7 +204,7 @@ class ChiefEditorAgent(BaseAgent):
         """根据模式生成不同的统稿提示词"""
         chapter_id = chapter.get("chapter_id", "?")
         chapter_title = chapter.get("title", "")
-        translation = chapter.get("translation", chapter.get("raw_translation", ""))
+        translation = self._working_draft(chapter)
         v2 = chapter.get("_v2_for_prompt", "")  # 双直译V2版
 
         if self.mode.value == "legal":
@@ -187,10 +212,10 @@ class ChiefEditorAgent(BaseAgent):
         elif self.mode.value == "academic":
             return self._academic_edit_prompt(chapter_id, chapter_title, translation, prev, next_t, source, v2)
         else:
-            return self._literary_edit_prompt(chapter_id, chapter_title, translation, prev, next_t)
+            return self._literary_edit_prompt(chapter_id, chapter_title, translation, prev, next_t, source)
 
     def _literary_edit_prompt(
-        self, ch_id, ch_title, trans, prev, next_t,
+        self, ch_id, ch_title, trans, prev, next_t, source: str = "",
     ) -> tuple[str, str]:
         """文学模式统稿提示词"""
         system = """你是出版社资深责任编辑。审校初译稿，保护文学性，修正技术问题。
@@ -207,13 +232,14 @@ class ChiefEditorAgent(BaseAgent):
 
 输出格式：优化后译文 → ---CHANGES--- 列出修改 → ---TERMS--- 列出术语决定"""
 
+        source_section = f"### 英文原文（逻辑追溯与事实核对依据）：\n\n{source}\n\n" if source else ""
         user = f"""请统稿润色：
 
 ### 第{ch_id}章 {ch_title}
 
 {self._maybe_add_context(prev, '前章衔接参考')}
 
-### 本章译文：
+{source_section}### 本章工作译稿（融合/门槛后的最新稿，非原始初译）：
 
 {trans}
 
@@ -637,69 +663,130 @@ class ChiefEditorAgent(BaseAgent):
         v1_direct: str = "", v2_rewrite: str = "",
         style_note: str = "", max_version_chars: int = 8000,
         versions: list[dict] | None = None,
+        source_text: str = "", voice_contract: str = "",
+        strategy: str = "paragraph_coherent",
+        negative_memory: str = "", max_block_chars: int = 4200,
     ) -> AgentResult:
-        """融合模式：N版 → Fused（理论推论一/二的工程兑现）
+        """融合模式：N版 → Fused
 
         Args:
             versions: [{"name": "A", "label": "直译", "text": ...}, ...]
-                      不传时回退到 v1_direct/v2_rewrite 两版模式（向后兼容）
-            max_version_chars: 单版本送入融合的最大字符数（默认8000，旧版为3000）
+            source_text: 英文原文（强烈建议提供；早期版本不提供导致融合器盲拼）
+            strategy: "paragraph_coherent"（源文锚定+段落/语义块连贯择版，默认）
+                      或 "sentence_mix"（早期"逐句跨版本混搭"，保留用于对照实验）
+            voice_contract: 作者声音契约（约束语域、节奏与禁现代网络梗）
+            max_version_chars: 已废弃（不再截断，仅保留签名向后兼容）
+            max_block_chars: 长文本融合时按源文块切分的最大源文字符数（零丢失分块）
         """
-        # ── 构建版本列表（向后兼容两版签名）──
+        from src.utils.text_blocks import align_multi_blocks
+
         if versions is None:
             versions = []
             if v1_direct:
                 versions.append({"name": "A", "label": "直译", "text": v1_direct})
             if v2_rewrite:
                 versions.append({"name": "B", "label": "再创", "text": v2_rewrite})
+        versions = [v for v in versions if v.get("text")]
+        if not versions:
+            return AgentResult(success=False, data={"fused_text": ""}, context=None, error="无可用版本")
 
-        version_blocks = []
-        for v in versions:
-            version_blocks.append(
-                f"## 版本{v.get('name', '?')}（{v.get('label', '')}）\n"
-                f"```\n{v.get('text', '')[:max_version_chars]}\n```"
-            )
-        versions_text = "\n\n".join(version_blocks)
-
-        # ── 融合规则（N版泛化）──
-        if len(versions) >= 3:
-            fusion_rules = (
-                "- **逐句择优**：每一句都从所有版本中选最优表达，允许跨版本混搭\n"
-                "- 事实（人名/地名/时间/数字）→ 以直译版为基准\n"
-                "- 句式/节奏/用词 → 以再创版优先，其余版本补充\n"
-                "- 任何版本独有的关键细节 → 从最全的版本补回\n"
-                "- 翻译腔 → 用最自然的版本方式重写"
-            )
-        else:
-            fusion_rules = (
-                "- 事实（人名/地名/时间/数字）→ 以A（直译）为准\n"
-                "- 句式/节奏/用词 → 以B（再创）为准\n"
-                "- B遗漏的关键细节 → 从A补回\n"
-                "- A翻译腔 → 用B方式重写"
-            )
-
-        prompt = f"""你是一个顶级主编。融合{len(versions)}个版本为一个最优版本。
-
-## 信息
-- 章节: {chapter_title}
-- 风格: {style_note or "保留原文叙事特色，用流畅中文表达"}
-
-{versions_text}
-
-## 融合规则
-{fusion_rules}
-
-直接输出融合后译文。"""
-
-        text, ctx = self._call_llm(
-            system_prompt="你是顶级文学翻译主编，擅长融合多版译文取长补短。",
-            user_prompt=prompt, temperature=0.4,
+        blocks = align_multi_blocks(
+            source_text, [v.get("text", "") for v in versions],
+            max_source_chars=max_block_chars,
         )
+        n_blocks = len(blocks)
+        texts: list[str] = []
+        contexts = []
+        for i, (src_blk, ver_chunks) in enumerate(blocks):
+            version_blocks = [
+                f"## 版本{v.get('name', '?')}（{v.get('label', '')}）\n```\n{chunk}\n```"
+                for v, chunk in zip(versions, ver_chunks)
+            ]
+            versions_text = "\n\n".join(version_blocks)
+
+            if strategy == "sentence_mix" and not source_text and not voice_contract:
+                # 历史规则原样复刻（供回测对照）
+                if len(versions) >= 3:
+                    rules = (
+                        "- **逐句择优**：每一句都从所有版本中选最优表达，允许跨版本混搭\n"
+                        "- 事实（人名/地名/时间/数字）→ 以直译版为基准\n"
+                        "- 句式/节奏/用词 → 以再创版优先，其余版本补充\n"
+                        "- 任何版本独有的关键细节 → 从最全的版本补回\n"
+                        "- 翻译腔 → 用最自然的版本方式重写"
+                    )
+                else:
+                    rules = (
+                        "- 事实（人名/地名/时间/数字）→ 以A（直译）为准\n"
+                        "- 句式/节奏/用词 → 以B（再创）为准\n"
+                        "- B遗漏的关键细节 → 从A补回\n"
+                        "- A翻译腔 → 用B方式重写"
+                    )
+            elif strategy == "sentence_mix":
+                rules = (
+                    "- 逐句择优：每一句可从不同版本挑选最顺的表达（允许跨版本混搭）\n"
+                    "- 英文原文是事实最终依据，发现所有版本共同漏译的细节须补回\n"
+                    "- 遵守作者声音契约，避免俚俗穿越与翻译腔"
+                )
+            else:
+                # 段落/语义块连贯择版：以"主声部"防缝合怪
+                rules = (
+                    "- **连贯优先于单句惊艳**：以语义段落为单位选定一个最贴合原文节奏的'主声部版本'，"
+                    "保持整段的句式呼吸、人称语气与叙述距离一致；不得把三个版本的腔调逐句切碎拼接\n"
+                    "- **只在确有必要时局部借句/借词**：当主声部版本某句存在明确漏译、错译、翻译腔或生硬处，"
+                    "才借用其他版本对应句的表达修补，修补后须与上下句语气无缝衔接\n"
+                    "- **英文原文为最终事实基准**：所有版本都漏掉的细节必须依据原文补回；任何版本擅自添加的原文没有的解释删去\n"
+                    "- **严格保留原文段落边界与顺序**：段落不随意合并成一大段；不输出章标题或说明"
+                )
+
+            src_block_text = (
+                f"## 英文原文（事实与节奏基准，必须逐句核对）\n\n{src_blk}\n\n"
+                if src_blk.strip() else ""
+            )
+            vc_block = f"## 作者声音契约（最高优先级约束之一）\n{voice_contract}\n\n" if voice_contract else ""
+            mem_block = f"{negative_memory}\n\n" if negative_memory else ""
+            label = f"（第 {i+1}/{n_blocks} 块，覆盖本块全部内容）" if n_blocks > 1 else ""
+
+            prompt = f"""你是顶级文学翻译主编。请将以下 {len(versions)} 个版本的译文融合为一个最优中文定稿{label}。
+
+- 章节: {chapter_title or "未命名"}
+- 风格: {style_note or "保留原文叙事特色与作者声音"}
+
+{src_block_text}{vc_block}{mem_block}{versions_text}
+
+## 融合规则（策略: {strategy}）
+{rules}
+
+直接输出融合后的完整译文正文，不要任何前言或说明。"""
+
+            text, ctx = self._call_llm(
+                system_prompt="你是顶级文学翻译主编，擅长在统一作者声音下融合多版译文。",
+                user_prompt=prompt, temperature=0.4,
+                scenario="literary", max_tokens=min(max(4096, sum(len(c) for c in ver_chunks) + 1500), 8192),
+            )
+            # 复用元话语剥离，防止融合模型也写"以下是融合稿："
+            ref_v1 = ver_chunks[0] if ver_chunks else ""
+            clean = self._strip_meta_preamble(text, {"translation": ref_v1})
+            texts.append(clean.strip())
+            if ctx:
+                contexts.append(ctx)
+
+        merged_ctx = None
+        if contexts:
+            from agent_core.base import AgentContext as _AC
+            merged_ctx = _AC(
+                agent_name=self.agent_name, model_key=contexts[0].model_key,
+                input_tokens=sum(c.input_tokens for c in contexts),
+                output_tokens=sum(c.output_tokens for c in contexts),
+                cost_usd=sum(c.cost_usd for c in contexts),
+            )
+        self._last_context = merged_ctx
         return AgentResult(
             success=True,
-            data={"fused_text": text, "chapter_id": chapter_id,
-                  "chapter_title": chapter_title, "version_count": len(versions)},
-            context=ctx,
+            data={"fused_text": "\n\n".join(t for t in texts if t),
+                  "chapter_id": chapter_id,
+                  "chapter_title": chapter_title, "version_count": len(versions),
+                  "strategy": strategy, "blocks_processed": n_blocks},
+            context=merged_ctx,
         )
 
     # ═══════════════════════════════════════════
@@ -847,7 +934,8 @@ Output JSON:
 输出JSON：{"scores":{"fidelity":N,"fluency":N,"style":N,"consistency":N},"overall":N,"strengths":[],"issues":[],"recommendation":"pass|revise|reject"}"""
 
         text = chapter.get("edited", chapter.get("translation", ""))
-        user = f"请评审以下译文：\n\n{text[:3000]}"
+        src = chapter.get("source_text", "")
+        user = (f"英文原文（核对信度用）：\n{src[:6000]}\n\n" if src else "") + f"请评审以下译文：\n\n{text[:5000]}"
 
         if parallel_version:
             user += f"\n\n对比版本:\n{parallel_version.get('translation', '')[:1500]}"
@@ -1026,10 +1114,12 @@ Output JSON:
 
         edited_text = '\n'.join(
             line for line in edited_text.split('\n')
-            if not any(line.strip().startswith(m) for m in
-                       ['---CHANGE', '---TERM', '行', '### CHANGE', '### TERM'])
+            if not (
+                line.strip().startswith(('---CHANGE', '---TERM', '### CHANGE', '### TERM'))
+                or re.match(r'^行\s*\d+\s*[:：]', line.strip())  # 只删行号标记，绝不误删"行人/行李"开头句
+            )
         )
-        edited_text = re.sub(r'\n\s*行\d+\s*:.*', '', edited_text).strip()
+        edited_text = re.sub(r'\n\s*行\d+\s*[:：].*', '', edited_text).strip()
 
         enforcer = TermEnforcer(self.assets)
         check = enforcer.quick_check(edited_text)
@@ -1038,8 +1128,11 @@ Output JSON:
 
         return {
             "chapter_id": chapter.get("chapter_id"),
-            "title": chapter.get("title", ""),
+            "title": chapter.get("title") or chapter.get("chapter_title", ""),
             "edited": edited_text,
+            "translation": edited_text,  # 当前最新工作稿（向后兼容只读 translation 的旧模块）
+            "fused": chapter.get("fused", ""),
+            "source_text": chapter.get("source_text", chapter.get("original", "")),
             "changes": changes,
             "term_updates": term_updates,
             "violations": violations,

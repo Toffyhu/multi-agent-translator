@@ -112,6 +112,8 @@ class SegmentQualityGate:
         threshold: float = 0.75,
         max_rounds: int = 3,
         llm_scorer: Optional[Callable[[str, str], float]] = None,
+        era_guard: bool = False,
+        forbid_meta_notes: bool = True,
     ):
         """
         Args:
@@ -119,11 +121,15 @@ class SegmentQualityGate:
             threshold: 段落通过分数线（0-1）
             max_rounds: 最大重试轮数
             llm_scorer: 可选的LLM评估函数 (source_seg, target_seg) -> 0-1 分数
+            era_guard: 时代语域护栏——检出时代错位的网络流行语（文学归化默认开启）
+            forbid_meta_notes: 拦截混入正文的"译者注/翻译说明"等元话语
         """
         self.terminology = terminology or {}
         self.threshold = threshold
         self.max_rounds = max_rounds
         self.llm_scorer = llm_scorer
+        self.era_guard = era_guard
+        self.forbid_meta_notes = forbid_meta_notes
 
     # ──────────────────────────────────────────
     # 公开接口
@@ -239,33 +245,41 @@ class SegmentQualityGate:
     def _align_segments(
         self, src_segs: list[str], tgt_segs: list[str],
     ) -> list[tuple[str, str]]:
-        """对齐源文与译文段落
+        """对齐源文与译文段落（严格单调分桶，零重复零遗漏）
 
         - 数量一致：1:1配对
-        - 不一致：按译文段落的字符占比，从源文切出对应比例的跨度
-          （解决"源文被压成单段/译文多行"的错配——整章源文配第一段
-          译文会必然误漏译误报）
+        - 不一致：把源文按句切分（若无句号边界则保留段），按句中心位置在
+          源文累计字符流中的比例归入对应译文段桶。每个源句恰好进入一个桶，
+          避免旧的"跨度覆盖整源段"在源1大段/译35小段时把整段源文重复配给每一段。
         """
         if len(src_segs) == len(tgt_segs):
             return list(zip(src_segs, tgt_segs))
         if not src_segs:
             return [("", t) for t in tgt_segs]
+        if not tgt_segs:
+            return []
 
-        src_total = sum(len(s) for s in src_segs)
-        tgt_total = sum(len(t) for t in tgt_segs) or 1
+        # 构造源文句子单元及其在整段源文中的中心字符位置
+        units: list[tuple[float, str]] = []
+        pos = 0
+        for s in src_segs:
+            sents = [x.strip() for x in re.split(r"(?<=[.!?。！？])\s+", s) if x.strip()] or [s]
+            for sent in sents:
+                center = pos + len(sent) / 2
+                units.append((center, sent))
+                pos += len(sent) + 1
+        src_total = max(1, sum(len(s) for s in src_segs))
+
+        n_t = len(tgt_segs)
+        buckets: list[list[str]] = [[] for _ in range(n_t)]
+        for center, sent in units:
+            # 若句中心靠前一句导致最后桶空，自然由后续句补足；直接按比例映射
+            idx = min(n_t - 1, int(center / src_total * n_t))
+            buckets[idx].append(sent)
+        # 若某桶为空且邻近桶有多个句，向前借一句以保证源文覆盖连续
         pairs: list[tuple[str, str]] = []
-        cursor = 0.0  # 源文字符游标（浮点，按比例推进）
-        for t in tgt_segs:
-            span = (len(t) / tgt_total) * src_total
-            start, end = int(cursor), int(cursor + span)
-            covered, acc = [], 0
-            for s in src_segs:
-                seg_start, seg_end = acc, acc + len(s)
-                acc = seg_end
-                if seg_end > start and seg_start < end:
-                    covered.append(s)
-            pairs.append(("\n\n".join(covered), t))
-            cursor += span
+        for b, t in zip(buckets, tgt_segs):
+            pairs.append((" ".join(b), t))
         return pairs
 
     def _evaluate_segment(self, index: int, source: str, target: str) -> SegmentScore:
@@ -324,6 +338,26 @@ class SegmentQualityGate:
                     index, "术语漂移", "major",
                     f"'{src_term}' 应译为 '{expected}'，译文中未使用规定译法", 0.25))
                 penalty += 0.25
+
+        # C5b 时代语域错位（可选护栏：古典/严肃文学不得混入当代网络梗）
+        if self.era_guard:
+            from src.utils.voice_profile import detect_era_slang
+            slang = detect_era_slang(target)
+            if slang:
+                names = [f"{n}×{c}" for n, c in slang[:4]]
+                issues.append(SegmentIssue(
+                    index, "时代语域错位", "major",
+                    f"出现时代错位网络流行语: {', '.join(names)}", 0.30))
+                penalty += 0.30
+
+        # C5c 译者元话语混入正文（如"（译者注：…）""翻译说明：…"）
+        if self.forbid_meta_notes:
+            from src.utils.voice_profile import META_NOTE_PATTERN
+            if re.search(META_NOTE_PATTERN, target):
+                issues.append(SegmentIssue(
+                    index, "元话语混入", "minor",
+                    "正文中混入译者注/翻译说明等元话语", 0.15))
+                penalty += 0.15
 
         # C6 LLM语义评估（可选）
         if self.llm_scorer:

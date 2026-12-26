@@ -53,7 +53,8 @@ class FactCheckerAgent(BaseAgent):
         total_verified = 0
 
         for ch in drafted_chapters:
-            chapter_text = ch.get("edited", ch.get("translation", ""))
+            chapter_text = ch.get("edited") or ch.get("fused") or ch.get("translation", "")
+            source_text = ch.get("source_text", "") or ""
 
             # 1. 提取所有需要核查的实体
             entities = self._extract_verifiable_entities(chapter_text)
@@ -67,7 +68,7 @@ class FactCheckerAgent(BaseAgent):
                 # 调用LLM核查（需要搜索能力的模型）
                 errors = self._verify_dimension(
                     chapter_text, dimension, dimension_entities,
-                    ch.get("chapter_id", "?"),
+                    ch.get("chapter_id", "?"), source_text=source_text,
                 )
                 all_errors.extend(errors)
                 total_verified += len(dimension_entities)
@@ -121,8 +122,9 @@ class FactCheckerAgent(BaseAgent):
         dimension: str,
         entities: list[str],
         chapter_id: str,
+        source_text: str = "",
     ) -> list[dict]:
-        """对特定维度的实体执行核查"""
+        """对特定维度的实体执行核查（有原文时以源-译对照为准，无原文才退化为常识核查）"""
 
         dimension_prompts = {
             "person_names": "核对此译文中的人名翻译是否与权威中文资料（如维基百科、官方译名）一致。如不一致，给出正确译名。",
@@ -150,12 +152,20 @@ class FactCheckerAgent(BaseAgent):
 - 人名地名以权威来源为准，不以个人记忆为准"""
 
         entities_text = "\n".join(f"- {e}" for e in entities[:30])
-        user = f"""译文内容：
-{full_text[:5000]}
+        src_block = f"英文原文（核查基准）：\n{source_text[:12000]}\n\n" if source_text else ""
+        rule = (
+            "优先对照英文原文检查译文是否存在实体误译、漏译、张冠李戴、数字/关系错置；"
+            "原文虚构设定（如人名拼写）不要拿现实百科强行纠正。没有原文对照时才按通行译名判断。\n"
+            if source_text else
+            "注意：未提供英文原文，只能按通行译名与常识核查（局限：无法发现相对原文的误译）。\n"
+        )
+        user = f"""{src_block}译文内容：
+{full_text[:8000]}
 
 需要核查的实体：
 {entities_text}
 
+核查规则：{rule}
 请逐一核查并报告结果。"""
 
         response, ctx = self._call_llm(system, user, max_tokens=4096)

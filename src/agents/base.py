@@ -45,6 +45,19 @@ def _is_transient_llm_error(exc: Exception) -> bool:
     return False
 
 
+def _is_fallback_worthy_error(exc: Exception) -> bool:
+    """判断该错误是否意味着当前模型通道不可用、应立即切换备用模型。
+
+    覆盖：401/403 key 被封或无权限、402 欠费、404 模型不存在、
+    以及 DashScope 常见的 Arrearage/blocked 业务报错。
+    """
+    if isinstance(exc, APIStatusError) and exc.status_code in (401, 402, 403, 404):
+        return True
+    msg = str(exc).lower()
+    return any(k in msg for k in ("arrearage", "api-key is blocked", "insufficient balance",
+                                  "余额不足", "欠费", "invalid api-key"))
+
+
 class PipelineMode(str, Enum):
     """翻译模式"""
     LITERARY  = "literary"
@@ -124,6 +137,68 @@ class BaseAgent(CoreBaseAgent):
 
         return system_prompt
 
+    def _fallback_model_keys(self, scenario: str, primary_key: str) -> list[str]:
+        """读取 YAML 中配置的 fallback（agent_core 底座未消费该字段，在此补实）。"""
+        cfg = getattr(self.registry, "config", None)
+        if not isinstance(cfg, dict):
+            return []
+        mapping = (cfg.get("agent_model_mapping") or {}).get(self.agent_name, {})
+        if not isinstance(mapping, dict):
+            return []
+        raw = mapping.get(f"{scenario}_fallback", mapping.get("fallback"))
+        candidates = raw if isinstance(raw, list) else ([raw] if raw else [])
+        out = []
+        for k in candidates:
+            if isinstance(k, str) and k and k != primary_key and k not in out:
+                # 确保在 providers 中真实注册
+                if isinstance(getattr(self.registry, "_specs", None), dict) and k not in self.registry._specs:
+                    continue
+                out.append(k)
+        return out
+
+    def _do_chat_call(
+        self, client, model_key: str, spec, system_prompt: str, user_prompt: str,
+        temperature: float, max_tokens: int,
+    ) -> tuple[str, AgentContext]:
+        kwargs = dict(
+            model=spec.model_id,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+        extra_opts = getattr(spec, "extra_options", None)
+        if isinstance(extra_opts, dict) and isinstance(extra_opts.get("extra_body"), dict):
+            kwargs["extra_body"] = extra_opts["extra_body"]
+
+        response = client.chat.completions.create(**kwargs)
+        usage = getattr(response, "usage", None)
+        input_tokens = getattr(usage, "prompt_tokens", 0) or 0
+        output_tokens = getattr(usage, "completion_tokens", 0) or 0
+        try:
+            cost = self.registry.estimate_cost(model_key, input_tokens, output_tokens)
+        except Exception:
+            cost = 0.0
+
+        choice0 = response.choices[0]
+        finish_reason = getattr(choice0, "finish_reason", None)
+        finish_reason = finish_reason if isinstance(finish_reason, str) else ""
+        if finish_reason == "length":
+            logger.warning("[%s] 模型输出触及 max_tokens 上限(%s)，本段可能被截断!", self.agent_name, max_tokens)
+
+        context = AgentContext(
+            agent_name=self.agent_name,
+            model_key=model_key,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cost_usd=cost,
+            metadata={"finish_reason": finish_reason},
+        )
+        self._last_context = context
+        return choice0.message.content or "", context
+
     def _call_llm(
         self,
         system_prompt: str,
@@ -132,30 +207,62 @@ class BaseAgent(CoreBaseAgent):
         temperature: float = 0.3,
         max_tokens: int = 4096,
     ):
-        """LLM统一接口 — 瞬时故障指数退避重试外壳
+        """LLM统一接口 — 瞬时故障指数退避重试 + 备用模型真回退 + extra_body 支持
 
-        v0.2.0: _call_llm主体(客户端获取/知识注入/成本记录)已移入
-        agent_core.BaseAgent，此处仅包装韧性重试：
-        免费档/共享端点的500/429/超时不该杀死整轮20分钟的流水线。
+        回退触发条件（不掩盖 400 提示词格式错误）：
+        - 主模型瞬时故障(429/5xx/网络)重试耗尽；或
+        - 主模型返回 401/402/403/404、欠费/封禁/余额不足 → 立即切换 fallback。
         """
-        for attempt in range(LLM_MAX_RETRIES + 1):
+        client, model_key, spec = self.get_client(scenario)
+        fallbacks = self._fallback_model_keys(scenario, model_key)
+        candidates: list[tuple] = [(client, model_key, spec)]
+        for fk in fallbacks:
             try:
-                return super()._call_llm(
-                    system_prompt, user_prompt,
-                    scenario=scenario,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                )
-            except Exception as e:
-                if not _is_transient_llm_error(e) or attempt == LLM_MAX_RETRIES:
+                fclient = self.registry.get_client(fk)
+                fspec = self.registry.get_spec(fk)
+                if fspec is not None:
+                    candidates.append((fclient, fk, fspec))
+            except Exception:
+                continue
+
+        sys_prompt = self._inject_knowledge(system_prompt)
+        last_err: Optional[Exception] = None
+
+        for c_idx, (c_client, c_key, c_spec) in enumerate(candidates):
+            has_next_model = c_idx < len(candidates) - 1
+            for attempt in range(LLM_MAX_RETRIES + 1):
+                try:
+                    return self._do_chat_call(
+                        c_client, c_key, c_spec, sys_prompt, user_prompt,
+                        temperature=temperature, max_tokens=max_tokens,
+                    )
+                except Exception as e:
+                    last_err = e
+                    if _is_transient_llm_error(e):
+                        if attempt < LLM_MAX_RETRIES:
+                            wait = LLM_BACKOFF_BASE ** attempt
+                            logger.warning(
+                                "[%s] LLM瞬时故障(%s)，第%d/%d次重试，%.0fs后重发 | 模型=%s",
+                                self.agent_name, type(e).__name__,
+                                attempt + 1, LLM_MAX_RETRIES, wait, c_key,
+                            )
+                            time.sleep(wait)
+                            continue
+                        # 重试耗尽：有备用模型则切换，否则抛出原异常
+                        if has_next_model:
+                            logger.warning("[%s] 主模型 %s 重试耗尽，切换备用模型 %s", self.agent_name, c_key, candidates[c_idx + 1][1])
+                            break
+                        raise
+                    # 非瞬时错误：仅在"通道不可用"类错误且存在备用模型时切换
+                    if has_next_model and _is_fallback_worthy_error(e):
+                        logger.warning(
+                            "[%s] 当前模型通道不可用(%s: %s)，切换备用模型 %s",
+                            self.agent_name, type(e).__name__, str(e)[:80], candidates[c_idx + 1][1],
+                        )
+                        break
                     raise
-                wait = LLM_BACKOFF_BASE ** attempt
-                logger.warning(
-                    "[%s] LLM瞬时故障(%s)，第%d/%d次重试，%.0fs后重发 | 场景=%s",
-                    self.agent_name, type(e).__name__,
-                    attempt + 1, LLM_MAX_RETRIES, wait, scenario,
-                )
-                time.sleep(wait)
+        if last_err:
+            raise last_err
         raise RuntimeError("unreachable")  # pragma: no cover
 
 __all__ = [

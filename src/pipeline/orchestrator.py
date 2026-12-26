@@ -94,8 +94,18 @@ class TranslationPipeline:
         config_path: str = "config/default.yaml",
         models_config_path: str = "config/models.yaml",
         assets_dir: str = "./assets_store",
+        voice_guard: bool = True,
+        defect_memory: bool = True,
+        fusion_strategy: str = "paragraph_coherent",
+        era_year: Optional[int] = None,
     ):
         self.mode = mode
+        self.voice_guard = voice_guard
+        self.defect_memory_enabled = defect_memory
+        self.fusion_strategy = fusion_strategy
+        self.era_year = era_year
+        self._voice_contract: str = ""
+        self._defect_ledger = None
         self.registry = ModelRegistry(models_config_path)
         self.assets = AssetStore(assets_dir)
         self.tracker = VersionTracker()
@@ -242,6 +252,16 @@ class TranslationPipeline:
                         "translation",
                         f"分析到{len(analysis_chapters)}章但未提供章节内容，按单章处理",
                     )
+
+        # 确定性构建本书作者声音契约与空错题本（零额外 LLM 调用）
+        from src.utils.voice_profile import build_voice_contract
+        from src.utils.defect_memory import DefectLedger
+        _, self._voice_contract = build_voice_contract(
+            source_text, target_style=target_style, author=author, era_year=self.era_year,
+        )
+        self._defect_ledger = DefectLedger(book_id=title or "book")
+        if self.voice_guard:
+            self.tracker.log("preparation", "已生成作者声音契约（节奏/对白/语域红线）")
 
         # ─── 阶段1：初译 ───
         trans_result = await self._run_translation(chapters, source_lang, target_lang)
@@ -557,28 +577,48 @@ class TranslationPipeline:
 
         rewriter = RewriterAgent(self.registry, self.assets, mode=self.mode)
         rewrites = []
+        trans_by_id = {t.get("chapter_id"): t for t in translations}
 
-        for chapter, trans_item in zip(chapters, translations):
-            chapter_text = chapter.get("text", "")
+        for idx, chapter in enumerate(chapters):
+            # 键名统一修复：主链路章节内容键是 content，绝不读不存在的 text 导致空原文盲改
+            trans_item = trans_by_id.get(chapter.get("chapter_id"))
+            if trans_item is None and idx < len(translations):
+                trans_item = translations[idx]
+            trans_item = trans_item or {}
+            chapter_text = (
+                chapter.get("content") or chapter.get("text")
+                or trans_item.get("source_text") or ""
+            )
             trans_text = trans_item.get("translation", "")
-            if not trans_text:
+            if not trans_text or not chapter_text:
+                if not chapter_text:
+                    self.tracker.log("rewrite", f"警告: 章{chapter.get('chapter_id')} 源文为空，跳过再创")
                 continue
 
+            vc = self._voice_contract if self.voice_guard else ""
             # V2：母语自然版（表达面的目标函数：像中文作家）
             result = rewriter.rewrite(
                 source_text=chapter_text,
                 translator_output=trans_text,
                 style_hint="让文字像中国作家写的一样自然",
+                voice_contract=vc,
             )
-            # V3：青年归化版（推论三：归化变体并行——另一种读者画像）
+            # V3：青年归化版（推论三：归化变体并行——受声音契约与时代语域约束）
+            v3_hint = (
+                "面向青年读者的归化风格：节奏明快、对白鲜活、长句适度拆短；"
+                "但必须遵守作者声音契约与时代语域红线，不使用网络流行语或当代网文黑话"
+                if self.voice_guard else
+                "面向青年读者的归化风格：节奏明快、对白鲜活、长句拆短"
+            )
             result_v3 = rewriter.rewrite(
                 source_text=chapter_text,
                 translator_output=trans_text,
-                style_hint="面向青年读者的归化风格：节奏明快、对白鲜活、长句拆短",
+                style_hint=v3_hint,
+                voice_contract=vc,
             )
             rewrites.append({
-                "chapter_id": trans_item.get("chapter_id"),
-                "title": trans_item.get("title", ""),
+                "chapter_id": trans_item.get("chapter_id", chapter.get("chapter_id")),
+                "title": trans_item.get("title") or trans_item.get("chapter_title") or chapter.get("title", ""),
                 "original": trans_text,
                 "rewrite": result.data.get("rewritten_text", ""),
                 "rewrite_v3": result_v3.data.get("rewritten_text", ""),
@@ -612,16 +652,30 @@ class TranslationPipeline:
             v2 = rw.get("rewrite", "") if rw else ""
             v3 = rw.get("rewrite_v3", "") if rw else ""
 
+            chapter_obj = next(
+                (c for c in chapters if c.get("chapter_id") == chapter_id), None
+            ) or (chapters[idx] if idx < len(chapters) else {})
+            src_text = (
+                trans_item.get("source_text") or chapter_obj.get("content")
+                or chapter_obj.get("text") or ""
+            )
+            ch_title = (
+                trans_item.get("title") or trans_item.get("chapter_title")
+                or chapter_obj.get("title") or ""
+            )
+            vc = self._voice_contract if self.voice_guard else ""
+
             if not v1 or not v2:
+                only_text = v1 or v2
                 fused_chapters.append({
-                    "chapter_id": chapter_id,
-                    "translation": v1, "fused": v1 or v2,
+                    "chapter_id": chapter_id, "title": ch_title,
+                    "source_text": src_text, "v1": v1,
+                    "translation": only_text, "fused": only_text,
                     "fusion_note": "仅单版本可用",
                 })
                 continue
 
             if v3:
-                # N版路径（理论推论一/二）：并行三目标函数 → 逐句择优
                 versions = [
                     {"name": "A", "label": "直译", "text": v1},
                     {"name": "B", "label": "再创·母语自然", "text": v2},
@@ -629,26 +683,33 @@ class TranslationPipeline:
                 ]
                 result = self.chief_editor.fusion_mode(
                     chapter_id=chapter_id,
-                    chapter_title=trans_item.get("title", ""),
+                    chapter_title=ch_title,
                     versions=versions,
                     style_note=f"目标语言: {target_lang}",
+                    source_text=src_text, voice_contract=vc,
+                    strategy=self.fusion_strategy,
                 )
-                fusion_note = "V1直译 + V2母语 + V3青年归化 → N版融合(逐句择优)"
+                fusion_note = f"V1+V2+V3 → N版融合({self.fusion_strategy})"
                 version_count = result.data.get("version_count", 3)
             else:
                 result = self.chief_editor.fusion_mode(
                     chapter_id=chapter_id,
-                    chapter_title=trans_item.get("title", ""),
+                    chapter_title=ch_title,
                     v1_direct=v1, v2_rewrite=v2,
                     style_note=f"目标语言: {target_lang}",
+                    source_text=src_text, voice_contract=vc,
+                    strategy=self.fusion_strategy,
                 )
-                fusion_note = "V1直译 + V2再创 → 主编融合"
+                fusion_note = f"V1直译 + V2再创 → 融合({self.fusion_strategy})"
                 version_count = result.data.get("version_count", 2)
 
+            fused_text = result.data.get("fused_text", v1)
             fused_chapters.append({
-                "chapter_id": chapter_id,
-                "translation": v1, "rewrite": v2,
-                "fused": result.data.get("fused_text", v1),
+                "chapter_id": chapter_id, "title": ch_title,
+                "source_text": src_text, "v1": v1,
+                "translation": fused_text,  # 当前工作稿统一指向融合结果，杜绝下游误取旧V1
+                "rewrite": v2,
+                "fused": fused_text,
                 "fusion_note": fusion_note,
                 "version_count": version_count,
             })
@@ -683,19 +744,27 @@ class TranslationPipeline:
 
         gate = SegmentQualityGate(
             terminology=terminology, threshold=0.75, max_rounds=3,
+            era_guard=(self.mode == PipelineMode.LITERARY and self.voice_guard),
         )
         translator = ChapterTranslatorAgent(self.registry, self.assets, mode=self.mode)
+        ledger = self._defect_ledger
 
         def _refusion_fn(source_seg: str, bad_target: str, issues) -> str:
-            """带着问题清单（诊断书）重译单个段落"""
+            """带着本段诊断书 + 前序章节错题本记忆重译"""
             issues_text = format_issues_for_retry(issues)
+            memory_block = (
+                ledger.prompt_block(max_lessons=3) + "\n\n"
+                if (ledger is not None and self.defect_memory_enabled and ledger.counts)
+                else ""
+            )
             prompt = (
                 "你是一位资深文学译者。以下译稿未通过质量门槛，"
                 "请根据问题清单修正后重新翻译。\n\n"
-                f"## 问题清单\n{issues_text}\n\n"
-                f"## 英文原文\n{source_seg[:3000]}\n\n"
-                f"## 上次译稿（供参考）\n{bad_target[:3000]}\n\n"
-                "请输出修正后的译文："
+                f"## 本段问题清单\n{issues_text}\n\n"
+                f"{memory_block}"
+                f"## 英文原文\n{source_seg}\n\n"
+                f"## 上次译稿（供参考）\n{bad_target}\n\n"
+                "请输出修正后的完整译文正文（不要说明文字）："
             )
             text, _ = translator._call_llm(
                 system_prompt="你是资深文学译者，擅长根据审校意见修正译稿。",
@@ -721,7 +790,13 @@ class TranslationPipeline:
                 gated_chapters.append(tc)
                 continue
 
+            initial_snapshot = gate.evaluate(src, fused)
             result = gate.run(src, fused, refusion_fn=_refusion_fn)
+            if ledger is not None:
+                ledger.record_initial(initial_snapshot)
+                for before, after in zip(initial_snapshot, result.scores):
+                    if (not before.passed and after.passed and before.target != after.target):
+                        ledger.record_repair(before.target, after.target, before.issues)
             total_segments += result.total_segments
             total_passed += result.passed_segments
             total_fixed += result.fixed_segments
@@ -742,6 +817,8 @@ class TranslationPipeline:
             final_text = "\n\n".join(sc.target for sc in result.scores) or fused
             new_tc = dict(tc)
             new_tc["fused"] = final_text
+            new_tc["translation"] = final_text
+            new_tc["source_text"] = new_tc.get("source_text") or src
             new_tc["quality_gate"] = {
                 "segments": result.total_segments,
                 "passed": result.passed_segments,
@@ -762,6 +839,15 @@ class TranslationPipeline:
         # 明细日志（最多5条，避免刷屏）
         for detail in failure_details[:5]:
             self.tracker.log("quality_gate", f"遗留失败段 — {detail}")
+
+        # 错题本持久化（下次翻译同作者/同书可复用）
+        if ledger is not None:
+            try:
+                import os
+                ledger_path = os.path.join(getattr(self.assets, "base_dir", "./assets_store"), "defect_memory.json")
+                ledger.save(ledger_path)
+            except Exception:
+                pass
 
         return StageResult(
             stage=PipelineStage.QUALITY_GATE, success=True,

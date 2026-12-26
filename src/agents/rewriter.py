@@ -1,96 +1,137 @@
 """⑤ 再创作Agent — 用中文作家思维「重述」译文
 
-核心职责：充当「顶级母语作家」，将直译稿改写为读不出翻译腔的纯正中文。
+核心职责：充当「顶级母语作家」，将直译稿重述为自然的中文，
+同时受"作者声音契约"约束（归化不等于网文化/同质化）。
 
-设计理念（来自Moxon's Master实验验证）：
-- Version A（本章Translator直译）→ 保真、保留原文结构
-- Version B（Rewriter再创作）→ 归化、用中文作家的方式重述
-- 最终效果：A为骨，B为肉 → 主编融合输出
-
-创作原则：
-1. 保留所有事实、情节、人名、地名不变
-2. 句子结构全面重构——不依赖原文句式
-3. 用中文思维方式重述：重心在后、短句递进、话题链
-4. 可以增删比喻、调整节奏——只要不扭曲原意
-5. 如果不确定原文某个细节的准确含义，标记出来问主编
+重要工程承诺（2026-12 根修）：
+- 绝不使用 ``source_text[:3000]`` 式静默截断；
+  超长文本按段落块配对分块重述后顺序拼接，保证全文覆盖。
+- 必须传入英文原文供再创参考（早期编排器键名漂移导致 source_text 为空，
+  V2/V3 实际在盲改 V1 前 3000 字符）。
 """
 
 from __future__ import annotations
 
+from agent_core.base import AgentContext
+
 from src.agents.base import BaseAgent, AgentResult
+from src.utils.text_blocks import align_multi_blocks
+
+_SYSTEM_PROMPT = (
+    "你是一位顶级的中国作家兼文学译者。你的任务是在吃透英文原文与初译稿的基础上进行"
+    "「再创作重述」——让文字像中文作家用母语写出来的，同时不丢失原文的事实与声音。\n\n"
+    "核心原则：\n"
+    "1. 英文原文是事实与意义的最终依据；初译稿只是参考，初译稿漏译或译错的地方必须按原文纠正\n"
+    "2. 保留所有事实细节（人名、地名、事件顺序、数字、关键动作），不得只做局部片段的改写\n"
+    "3. 句子结构全面重构为自然中文：重心后移、话题链、短句递进，消除翻译腔\n"
+    "4. 严格遵守给定的「作者声音契约」：归化是降低阅读摩擦，不是把原著改写成当代网文\n"
+    "5. 遇到原文有歧义之处，依语境做出最合理的选择；严禁在译文中加括号注释、译者说明或创作说明\n"
+    "6. 保持与原文块对应的完整篇幅，只输出重述后的中文正文，不要输出任何开场白或总结"
+)
 
 
 class RewriterAgent(BaseAgent):
-    """再创作Agent — 以中文作家的身份「重述」译文"""
+    """再创作Agent — 以中文作家思维重述（源文锚定 + 声音契约约束）"""
 
     agent_name = "rewriter"
-    agent_description = "再创作：以中文作家思维重述译文，去除翻译腔"
+    agent_description = "再创作：以中文作家思维重述译文，保留作者声音与时代语域"
 
-    # ─── 再创作模式 ───
+    def rewrite(
+        self,
+        source_text: str,
+        translator_output: str,
+        style_hint: str = "让文字像中国作家写的一样自然",
+        voice_contract: str = "",
+        negative_memory: str = "",
+        max_block_chars: int = 4200,
+    ) -> AgentResult:
+        """对完整初译稿进行创造性重述（超长自动配对分块，零截断）。"""
+        blocks = align_multi_blocks(source_text, [translator_output], max_source_chars=max_block_chars)
+        if not blocks:
+            return AgentResult(
+                success=True,
+                data={"rewritten_text": "", "style": style_hint},
+                context=self._last_context or AgentContext(self.agent_name, "none"),
+            )
 
-    def rewrite(self, source_text: str, translator_output: str, 
-                style_hint: str = "让文字像中国作家写的一样自然") -> AgentResult:
-        """
-        对初译稿进行创造性重述。
+        texts: list[str] = []
+        contexts: list[AgentContext] = []
+        n_blocks = len(blocks)
+        for i, (src_blk, (tgt_blk,)) in enumerate(blocks):
+            prompt = self._build_rewrite_prompt(
+                src_blk, tgt_blk, style_hint,
+                voice_contract=voice_contract,
+                negative_memory=negative_memory,
+                block_label=f"第 {i + 1}/{n_blocks} 部分（请完整覆盖本部分全部句子与段落）" if n_blocks > 1 else "",
+            )
+            text, ctx = self._call_llm(
+                system_prompt=_SYSTEM_PROMPT,
+                user_prompt=prompt,
+                temperature=0.7,
+                scenario="literary",
+                max_tokens=min(max(4096, len(tgt_blk) * 3 + 1500), 8192),
+            )
+            texts.append(text.strip())
+            if ctx:
+                contexts.append(ctx)
 
-        Args:
-            source_text: 英文原文（参考用）
-            translator_output: Translator的直译稿
-            style_hint: 风格指引（如"鲁迅风""沈从文式""张爱玲笔调"）
-
-        Returns:
-            AgentResult: 再创作版译文
-        """
-        prompt = self._build_rewrite_prompt(source_text, translator_output, style_hint)
-        
-        text, ctx = self._call_llm(
-            system_prompt="你是一位顶级的中国作家。你的任务不是翻译，而是「重述」——"
-                         "读透原文情节后，用你的中文写作能力重新讲一遍这个故事。\n\n"
-                         "核心原则：\n"
-                         "1. 像作家一样写作，不是像翻译一样转换\n"
-                         "2. 保留所有事实细节（人名、地名、事件顺序、数字），"
-                         "但可以自由重组句式、调整节奏、替换比喻\n"
-                         "3. 读起来要像原生中文——如果读出声来有「翻译腔」，改到没有为止\n"
-                         "4. 可以适当增删修饰词、调整段落长短——只要不扭曲原意\n"
-                         "5. 遇到原文有歧义的地方，发挥你的文学直觉做出选择，"
-                         "并在括号中说明你的判断",
-            user_prompt=prompt,
-            temperature=0.7,  # 比直译更高温度，鼓励创造力
-        )
-        
+        merged_ctx = self._merge_contexts(contexts)
+        self._last_context = merged_ctx
         return AgentResult(
             success=True,
             data={
-                "rewritten_text": text,
+                "rewritten_text": "\n\n".join(t for t in texts if t),
                 "style": style_hint,
+                "blocks_processed": n_blocks,
             },
-            context=ctx,
+            context=merged_ctx,
         )
 
-    def _build_rewrite_prompt(self, source_text: str, translator_output: str,
-                              style_hint: str) -> str:
-        return f"""以下是同一段落的两份材料：
+    def _merge_contexts(self, contexts: list[AgentContext]) -> AgentContext:
+        if not contexts:
+            return getattr(self, "_last_context", None) or AgentContext(self.agent_name, "unknown")
+        first = contexts[0]
+        return AgentContext(
+            agent_name=self.agent_name,
+            model_key=first.model_key,
+            input_tokens=sum(c.input_tokens for c in contexts),
+            output_tokens=sum(c.output_tokens for c in contexts),
+            cost_usd=sum(c.cost_usd for c in contexts),
+        )
 
-## 英文原文（供理解用，不必逐句对照）
+    def _build_rewrite_prompt(
+        self,
+        source_text: str,
+        translator_output: str,
+        style_hint: str,
+        voice_contract: str = "",
+        negative_memory: str = "",
+        block_label: str = "",
+    ) -> str:
+        src_section = source_text if source_text.strip() else "（本块未提供英文原文，请严格依据初译稿重述，不得增删情节）"
+        vc_block = f"## 作者声音契约（必须遵守）\n{voice_contract}\n\n" if voice_contract else ""
+        mem_block = f"{negative_memory}\n\n" if negative_memory else ""
+        label = f"（{block_label}）" if block_label else ""
 
-{source_text[:3000]}
+        return f"""以下是同一文学片段的英文原文与初译稿{label}：
 
-## 初译稿（供参考。这是直译版本，保留了原文句式）
+## 英文原文（事实与声音的最终依据）
 
-{translator_output[:3000]}
+{src_section}
+
+## 初译稿（参考用，保留事实骨架）
+
+{translator_output}
 
 ---
-请按以下要求重述：
 
 ### 风格指引：{style_hint}
 
-### 具体要求：
-1. **通读**原文和初译稿，确保你完全理解了情节和细节
-2. **合上原文**，用中文作家的思维重述这个故事
-3. **保留以下内容不变**：所有人名、地名、数字、关键事实
-4. **可以自由改变**：句子长短、段落划分、比喻说法、修饰词、语气轻重
-5. **目标效果**：读起来像中国作家写的，看不出来是翻译的
-6. **输出格式**：直接输出重述后的中文，不要加"翻译说明"或"创作说明"
+{vc_block}{mem_block}### 具体要求：
+1. 对照原文核实所有事实、人名、数字与事件细节，初译稿若有遗漏必须补回
+2. 用中文作家的思维重新讲述，而非逐句替换同义词
+3. 保留作者独特的节奏、朴素感与比喻异质性；不要一味追求"华丽成语"或"当代网感"
+4. 直接输出本部分的完整中文正文，不要任何说明文字
 
 开始重述："""
 
