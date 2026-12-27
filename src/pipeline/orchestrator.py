@@ -863,11 +863,11 @@ class TranslationPipeline:
         if ledger is not None:
             try:
                 import os
-                base_dir = getattr(self.assets, "base_dir", "./assets_store")
-                if not isinstance(base_dir, (str, os.PathLike)):
-                    base_dir = "./assets_store"
-                os.makedirs(base_dir, exist_ok=True)
-                ledger.save(os.path.join(base_dir, "defect_memory.json"))
+                base_dir = getattr(self.assets, "base_dir", None)
+                # 仅接受显式字符串路径，拒绝测试里 MagicMock 的 __fspath__（避免生成 MagicMock/ 垃圾目录）
+                if isinstance(base_dir, str) and base_dir and "MagicMock" not in base_dir:
+                    os.makedirs(base_dir, exist_ok=True)
+                    ledger.save(os.path.join(base_dir, "defect_memory.json"))
             except Exception:
                 pass
 

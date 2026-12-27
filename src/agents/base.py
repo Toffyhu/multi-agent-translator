@@ -23,7 +23,7 @@ from openai import (
 )
 
 from agent_core.base import BaseAgent as CoreBaseAgent, AgentContext, AgentResult
-from agent_core import ModelRegistry
+from src.models.registry import ModelRegistry
 
 from src.assets.schema import AssetStore
 

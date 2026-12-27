@@ -1,0 +1,54 @@
+# 档位 3：文学精品档（追求最高成书质量、准备正式出版/发表文本）
+# 思路：主译用顶级文学语感模型；核查用另一家旗舰或强模型做“异源挑刺”；主编修补保持主译文风。
+# 注意：具体模型 ID 以你各厂商账号当前开通的模型列表为准，跑书前务必先执行：
+#   python run_translation.py --models-config config/profiles/literary_pro.yaml --doctor
+# 若提示 [MODEL_ID_INVALID]，直接把下方 models 下的键名与 id 改成你账号支持的型号即可。
+
+default_provider: anthropic
+default_temperature: 0.4
+default_max_tokens: 8192
+
+providers:
+  anthropic:
+    base_url: "https://api.anthropic.com/v1"
+    api_key_env: "ANTHROPIC_API_KEY"
+    models:
+      claude-sonnet:
+        id: "claude-sonnet-4-5"
+        context_window: 200000
+        cost_per_1k_input: 0.003
+        cost_per_1k_output: 0.015
+        tags: [flagship, literary]
+  openai:
+    base_url: "https://api.openai.com/v1"
+    api_key_env: "OPENAI_API_KEY"
+    models:
+      gpt-flagship:
+        id: "gpt-5.4"
+        context_window: 200000
+        cost_per_1k_input: 0.0025
+        cost_per_1k_output: 0.01
+        tags: [flagship, independent_checker]
+  aliyun:
+    base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    api_key_env: "DASHSCOPE_API_KEY"
+    models:
+      qwen-plus:
+        id: "qwen-plus"
+        context_window: 131072
+        cost_per_1k_input: 0.0008
+        cost_per_1k_output: 0.002
+        tags: [fallback, chinese]
+
+slots:
+  translator:
+    primary: "anthropic/claude-sonnet"
+    fallback: "aliyun/qwen-plus"
+  checker:
+    primary: "openai/gpt-flagship"
+    fallback: "aliyun/qwen-plus"
+  editor:
+    primary: "anthropic/claude-sonnet"
+    fallback: "aliyun/qwen-plus"
+  analyst:
+    primary: "aliyun/qwen-plus"

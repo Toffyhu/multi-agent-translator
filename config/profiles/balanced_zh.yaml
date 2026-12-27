@@ -1,0 +1,78 @@
+# 档位 2：性价比跨厂商档（推荐大多数追求文学质量的用户）
+# 设计逻辑（对应“单模型能力已够高，补位必须带来独立信息”）：
+#   - translator 主译：用文学中文语感与推理性价比高的模型（示例用 DeepSeek，预算主要花在这里）
+#   - checker   核查：刻意选【不同厂商】的智谱免费/低成本模型，提供异源独立视角，避免同源自我偏爱
+#   - editor    主编：跟随主译同厂商，保持作者声音一致，避免跨模型风格拼接
+#   - analyst   轻活：术语、分析用最快的免费模型
+# 使用前准备（按需配置其中任意几个，fallback 可跨厂商接管）：
+#   export DEEPSEEK_API_KEY='...'   # 主译用（如账号无 deepseek-chat 权限，请用 --doctor 检查并改 models 下 id）
+#   export ZHIPU_API_KEY='...'      # 核查用
+#   export DASHSCOPE_API_KEY='...'  # 备用跨厂商兜底用（可选）
+# 体检命令：
+#   python run_translation.py --models-config config/profiles/balanced_zh.yaml --doctor
+
+default_provider: deepseek
+default_temperature: 0.4
+default_max_tokens: 4096
+
+providers:
+  deepseek:
+    base_url: "https://api.deepseek.com/v1"
+    api_key_env: "DEEPSEEK_API_KEY"
+    models:
+      deepseek-chat:
+        id: "deepseek-chat"
+        context_window: 128000
+        cost_per_1k_input: 0.002
+        cost_per_1k_output: 0.003
+        tags: [cost_effective, chinese, literary]
+  zhipu:
+    base_url: "https://open.bigmodel.cn/api/paas/v4"
+    api_key_env: "ZHIPU_API_KEY"
+    models:
+      glm-4-flash:
+        id: "glm-4-flash"
+        context_window: 128000
+        cost_per_1k_input: 0.0
+        cost_per_1k_output: 0.0
+        tags: [free, fast, chinese]
+      glm-4.5-flash:
+        id: "glm-4.5-flash"
+        context_window: 200000
+        cost_per_1k_input: 0.0
+        cost_per_1k_output: 0.0
+        tags: [free, strong, chinese]
+        extra_options:
+          extra_body:
+            thinking:
+              type: disabled
+  aliyun:
+    base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    api_key_env: "DASHSCOPE_API_KEY"
+    models:
+      qwen-plus:
+        id: "qwen-plus"
+        context_window: 131072
+        cost_per_1k_input: 0.0008
+        cost_per_1k_output: 0.002
+        tags: [strong, chinese]
+      qwen-turbo:
+        id: "qwen-turbo"
+        context_window: 131072
+        cost_per_1k_input: 0.0003
+        cost_per_1k_output: 0.0006
+        tags: [fast, chinese]
+
+slots:
+  translator:
+    primary: "deepseek/deepseek-chat"
+    fallback: "aliyun/qwen-plus"
+  checker:
+    primary: "zhipu/glm-4-flash"
+    fallback: "zhipu/glm-4.5-flash"
+  editor:
+    primary: "deepseek/deepseek-chat"
+    fallback: "zhipu/glm-4.5-flash"
+  analyst:
+    primary: "zhipu/glm-4-flash"
+    fallback: "aliyun/qwen-turbo"

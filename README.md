@@ -1,18 +1,18 @@
-# Multi-Agent Translator — 有“作者声音”与“错题本”的文学翻译流水线
+# Multi-Agent Translator — 面向文学经典的“主译交付 + 盲区补位”开源工具
 
 [![CI](https://github.com/Toffyhu/multi-agent-translator/actions/workflows/ci.yml/badge.svg)](https://github.com/Toffyhu/multi-agent-translator/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
-> **文学翻译不是一次性生成，而是“多版本并行搜索 + 声音契约约束 + 确定性门槛择尤 + 跨章经验积累”的工程。**
+> **核心定位（2026-12 演进）：单次高质量交付为主稿，只为“单次大模型做不到的事”补位，不堆砌 Agent 角色。**
 
-多数多智能体翻译框架都在模拟编辑部的**审稿纠错**（查 MQM 错误、改语法），结果往往是准确但平庸的“通用顺滑腔”。本项目围绕一个不同的核心判断设计：
+早期大模型能力弱，需要多个角色互相纠错、查缺补漏。如今单个强模型的文学直译能力已经足够高，再叠一层层“全篇审稿+重写”往往只是把文风磨平庸（过度编辑）。本项目的演进方向因此收敛为：
 
-> **翻译 = 目标函数 + 约束条件下的搜索与择尤。** 当执行者从人变成 LLM 智能体集群，“信达雅”不必再串行妥协——可以让不同策略并行生成候选，再以可解释的**作者声音契约**和**确定性质量门槛**进行合成与择尤，并把前序章节犯过的错记成“错题本”传给后续章节。
+> **主译手一次给出高质量文学初稿；外部环节只承担三类单次交付在结构上做不到的事——① 确定性的工程底线（不漏段、不截断、术语/数字可核对、语域红线零成本拦截）；② 独立视角的查漏（与主译跨厂商/跨上下文的核查，且只开处方、局部动刀）；③ 单次交付给不出的成品形态（双轨文本、全书一致性资产与校勘说明）。**
 
-本仓库**把新机制的预注册回测结果原样公开**（含未达预期的负结果），并据此设定默认开关，避免把“听起来很美”的复杂架构强加给用户。
+本仓库**把新机制的预注册回测与审计结果原样公开**（含未达预期的负结果），并据此设定默认开关，避免把“听起来很美”的复杂架构强加给用户。
 
-同时提供**两种形态**：开箱即跑的多 Agent API 流水线，以及**零 API Key 费用**的标准 Agent Skill（让 Claude Code / CodeBuddy 等宿主 Agent 用自己的额度干活，Python 脚本负责确定性工程保障）。
+同时提供**两种形态**：开箱即跑的 API 流水线（支持 4 槽位极简模型配置与 `--doctor` 跑前体检），以及**零 API Key 费用**的标准 Agent Skill（让 Claude Code / CodeBuddy 等宿主 Agent 用自己的额度干活，Python 脚本负责确定性工程保障）。
 
 ---
 
@@ -149,10 +149,48 @@ python run_translation.py \
 
 ## 模型配置与容错机制
 
-| 配置文件 | 适用对象 | 说明 |
+### 三档推荐预设（面向用户只暴露 4 个槽位）
+
+不必理解内部 7 个 Agent 各自叫什么模型，只需按预算选预设文件，或在命令行覆盖其中任一槽位：
+
+| 预设配置 | 适用场景 | 槽位推荐思路 |
 |---|---|---|
-| `config/models_free_glm.yaml` | 想免费跑通全流程的用户 | 仅需 `ZHIPU_API_KEY`；为思考模型配置 `extra_body.thinking.type=disabled` |
-| `config/models.yaml` | 有阿里云/DeepSeek 付费 Key 的用户 | Qwen 主力 + GLM 跨厂商 fallback；成本为参考估算价 |
+| `config/profiles/free_glm.yaml` | **零成本尝鲜**（只需 `ZHIPU_API_KEY`） | 主译 `glm-4.5-flash`（关闭 thinking，fallback `glm-4-flash`），核查/分析用 `glm-4-flash` |
+| `config/profiles/balanced_zh.yaml` | **性价比主力（推荐）**（DeepSeek + 智谱，阿里云可选兜底） | 主译/主编用 DeepSeek 保持文风一致；**核查槽位刻意用跨厂商的智谱免费模型**提供异源视角 |
+| `config/profiles/literary_pro.yaml` | **文学精品档**（准备发表/出版的高标准文本） | 主译用顶级文学模型，核查用另一家旗舰跨厂商挑刺；模型 ID 以你账号可用为准，先用 doctor 实测 |
+
+**4 个逻辑槽位**（由 `src/utils/model_slots.py` 自动展开到内部 7 个 Agent，旧 `agent_model_mapping` 写法完全兼容且优先级更高）：
+- `translator`：主译手（文学质量的核心，预算应优先花在这里）
+- `checker`：独立核查眼（负责查漏/一致性补位；建议与主译跨厂商，避免同源自我偏爱）
+- `editor`：主编与局部修补（跟随主译文风）
+- `analyst`：全书分析、术语与知识抽取（用便宜快速模型）
+
+### 跑前体检（`--doctor`）与命令行槽位覆盖
+
+正式跑书前先探活：自动发现 **Key 封禁/无效（401）**、**模型 ID 写错或未开通（400/404）**、**欠费或限流（429）**、**缺环境变量**等问题，不再等跑到第三章才报错：
+
+```bash
+# 1. 体检预设配置（发最小真实请求，几秒出结果）
+python run_translation.py --models-config config/profiles/balanced_zh.yaml --doctor
+
+# 2. 临时换主译与核查模型，无需改 YAML 文件
+python run_translation.py --story brothers \
+    --models-config config/profiles/balanced_zh.yaml \
+    --translator-model aliyun/qwen-plus \
+    --checker-model zhipu/glm-4-flash
+```
+
+自定义 YAML 只需在顶层写 `slots:` 四行，系统会自动映射到内部 7 个 Agent：
+
+```yaml
+slots:
+  translator: {primary: "aliyun/qwen-plus", fallback: "zhipu/glm-4.5-flash"}
+  checker:    {primary: "zhipu/glm-4-flash"}   # 跨厂商核查
+  editor:     {primary: "aliyun/qwen-plus"}
+  analyst:    {primary: "zhipu/glm-4-flash"}
+```
+
+**传统兼容配置**：`config/models_free_glm.yaml` 与 `config/models.yaml` 继续可用。
 
 本项目在 `src/agents/base.py` 补齐了底座原本未生效的能力：
 - **真正的 `fallback` 消费**：`401/402/403`、欠费、`API-key is blocked` 立即切换 fallback 模型（建议配跨厂商 fallback，避免同一账户集体失效）；429/5xx/超时按 2s/4s/8s 退避重试后切换。

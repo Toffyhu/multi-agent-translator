@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -112,7 +114,7 @@ def check_primary_api_key(models_config_path: str) -> tuple[bool, str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="多智能体文学翻译流水线（V1直译+V2/V3再创+源文锚定融合+质量门槛+主编统稿）")
-    src = parser.add_mutually_exclusive_group(required=True)
+    src = parser.add_mutually_exclusive_group(required=False)
     src.add_argument("--story", help="内置公版故事名（大小写不敏感）：brothers / free_mans_worship")
     src.add_argument("--file", help="自定义英文源文本路径（.txt / .md）")
     parser.add_argument("--title", default="", help="作品标题（--file 时可选）")
@@ -130,6 +132,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-defect-memory", action="store_false", dest="defect_memory", help=argparse.SUPPRESS)
     parser.add_argument("--fusion-strategy", default="sentence_mix", choices=["sentence_mix", "paragraph_coherent"],
                         help="默认 sentence_mix（源文锚定+逐句择优，回测融合臂中最优）；paragraph_coherent 为连贯声音契约对照")
+    parser.add_argument("--doctor", action="store_true", help="仅做模型配置体检与真实探活（不翻译），核查 Key 封禁/模型名错误")
+    parser.add_argument("--no-ping", action="store_true", help="配合 --doctor：只检查环境变量是否设置，不发真实请求")
+    parser.add_argument("--translator-model", default="", help="覆盖主译槽位模型（格式 provider/model）")
+    parser.add_argument("--checker-model", default="", help="覆盖独立核查槽位模型（建议与主译跨厂商）")
+    parser.add_argument("--editor-model", default="", help="覆盖主编修补槽位模型")
+    parser.add_argument("--analyst-model", default="", help="覆盖分析/术语轻活槽位模型")
     args = parser.parse_args(argv)
 
     load_dotenv()
@@ -144,6 +152,34 @@ def main(argv: list[str] | None = None) -> int:
     if not models_cfg_path.exists():
         print(f"[错误] 模型配置不存在: {models_cfg_path}", file=sys.stderr)
         return 2
+
+    slot_overrides = {
+        "translator": args.translator_model,
+        "checker": args.checker_model,
+        "editor": args.editor_model,
+        "analyst": args.analyst_model,
+    }
+
+    if args.doctor:
+        from src.utils.preflight import run_doctor, format_doctor_text
+        rep = run_doctor(str(models_cfg_path), overrides=slot_overrides, ping=not args.no_ping)
+        print(format_doctor_text(rep))
+        return 0 if rep["translator_usable"] else 1
+
+    if not args.story and not args.file:
+        print("[错误] 请指定 --story 或 --file（或使用 --doctor 做模型配置体检）", file=sys.stderr)
+        return 2
+
+    # 若传入了槽位覆盖或配置使用顶层 slots，生成展开后的有效配置文件供流水线使用
+    raw_yaml = yaml.safe_load(models_cfg_path.read_text(encoding="utf-8")) or {}
+    if any(slot_overrides.values()) or raw_yaml.get("slots"):
+        from src.utils.preflight import load_expanded_config
+        eff = load_expanded_config(str(models_cfg_path), overrides=slot_overrides)
+        payload = yaml.safe_dump(eff, allow_unicode=True, sort_keys=False)
+        digest = hashlib.md5((str(models_cfg_path) + payload).encode("utf-8")).hexdigest()[:10]
+        eff_path = Path(tempfile.gettempdir()) / f"wb_models_effective_{digest}.yaml"
+        eff_path.write_text(payload, encoding="utf-8")
+        models_cfg_path = eff_path
 
     ok_key, env_hint = check_primary_api_key(str(models_cfg_path))
     if not ok_key:

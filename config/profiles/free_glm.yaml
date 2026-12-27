@@ -1,0 +1,44 @@
+# 档位 1：零成本免费起步（仅需 ZHIPU_API_KEY）
+# 用法：export ZHIPU_API_KEY='你的Key'
+#       python run_translation.py --story brothers --models-config config/profiles/free_glm.yaml
+# 模型 ID 与价格如有变动以智谱开放平台为准（免费模型受平台并发/速率限制）。
+
+default_provider: zhipu
+default_temperature: 0.4
+default_max_tokens: 4096
+
+providers:
+  zhipu:
+    base_url: "https://open.bigmodel.cn/api/paas/v4"
+    api_key_env: "ZHIPU_API_KEY"
+    models:
+      glm-4-flash:
+        id: "glm-4-flash"
+        context_window: 128000
+        cost_per_1k_input: 0.0
+        cost_per_1k_output: 0.0
+        tags: [free, fast, chinese]
+      glm-4.5-flash:
+        id: "glm-4.5-flash"
+        context_window: 200000
+        cost_per_1k_input: 0.0
+        cost_per_1k_output: 0.0
+        tags: [free, strong, chinese]
+        extra_options:
+          extra_body:
+            thinking:
+              type: disabled
+
+# 4 槽位配置：只选你想用的模型，内部 7 个 Agent 自动映射
+slots:
+  translator:
+    primary: "zhipu/glm-4.5-flash"
+    fallback: "zhipu/glm-4-flash"
+  checker:
+    primary: "zhipu/glm-4-flash"
+    fallback: "zhipu/glm-4.5-flash"
+  editor:
+    primary: "zhipu/glm-4.5-flash"
+    fallback: "zhipu/glm-4-flash"
+  analyst:
+    primary: "zhipu/glm-4-flash"
