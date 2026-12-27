@@ -51,7 +51,7 @@ sys.path.insert(0, str(ROOT))
 from src.utils.voice_profile import detect_era_slang
 
 STRONG_MODEL = os.environ.get("AUDIT_STRONG_MODEL", "glm-4.5-flash")
-JUDGE_MODEL = os.environ.get("AUDIT_JUDGE_MODEL", "glm-4.5-flash")
+JUDGE_MODEL = os.environ.get("AUDIT_JUDGE_MODEL", "glm-4-flash")
 BASE_URL = "https://open.bigmodel.cn/api/paas/v4/chat/completions"
 
 _cache_lock = threading.Lock()
@@ -102,20 +102,18 @@ def parse_json_obj(text: str) -> dict | None:
     return None
 
 
-def chat(model: str, system: str, user: str, max_tokens: int, temperature: float,
-         cache_dir: Path, tag: str, validator=None, retries: int = 10) -> dict:
+def chat_raw(model: str, system: str, user: str, max_tokens: int, temperature: float,
+             cache_dir: Path, tag: str, validator=None, retries: int = 10) -> str:
+    """调用 OpenAI 兼容接口并缓存纯文本响应（带校验器与断点续跑）。"""
     api_key = os.environ.get("ZHIPU_API_KEY", "")
     if not api_key:
         raise RuntimeError("环境变量 ZHIPU_API_KEY 未设置")
     key = hashlib.md5(json.dumps([model, system, user, max_tokens, temperature], ensure_ascii=False).encode()).hexdigest()
-    cfile = cache_dir / f"{tag}_{key}.json"
+    cfile = cache_dir / f"{tag}_{key}.txt"
     if cfile.exists():
-        try:
-            obj = json.loads(cfile.read_text(encoding="utf-8"))
-            if validator is None or validator(obj):
-                return obj
-        except Exception:
-            pass
+        txt = cfile.read_text(encoding="utf-8")
+        if validator is None or validator(txt):
+            return txt
 
     body = {
         "model": model,
@@ -135,24 +133,77 @@ def chat(model: str, system: str, user: str, max_tokens: int, temperature: float
                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=150) as resp:
+            with urllib.request.urlopen(req, timeout=120) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-            content = data["choices"][0]["message"].get("content") or ""
-            parsed = parse_json_obj(content)
-            if parsed is not None and (validator is None or validator(parsed)):
+            choice = data["choices"][0]
+            content = (choice["message"].get("content") or "").strip()
+            if choice.get("finish_reason") == "length":
+                last_err = f"finish_reason=length 截断(输出{len(content)}字)"
+            elif validator is None or validator(content):
                 with _cache_lock:
                     tmp = cfile.with_suffix(".tmp")
-                    tmp.write_text(json.dumps(parsed, ensure_ascii=False, indent=2), encoding="utf-8")
+                    tmp.write_text(content, encoding="utf-8")
                     os.replace(tmp, cfile)
-                return parsed
-            last_err = f"输出未通过校验(长度{len(content)}): {content[:120]}"
+                return content
+            else:
+                last_err = f"未通过校验(长度{len(content)}): {content[:100]}"
         except urllib.error.HTTPError as e:
-            last_err = f"HTTP {e.code}: {e.read().decode('utf-8', 'ignore')[:150]}"
+            last_err = f"HTTP {e.code}: {e.read().decode('utf-8', 'ignore')[:120]}"
         except Exception as e:
             last_err = f"{type(e).__name__}: {e}"
-        wait = min(45.0, 5.0 * (1.7 ** min(attempt, 6))) + random.uniform(1, 4)
+        wait = min(35.0, 3.0 * (1.6 ** min(attempt, 6))) + random.uniform(1, 4)
         time.sleep(wait)
     raise RuntimeError(f"[{tag}] 多次重试仍失败: {last_err}")
+
+
+def strip_quotes(s: str) -> str:
+    s = s.strip().strip("“”\"'‘’")
+    return s.strip("…...").strip()
+
+
+def parse_full_review(text: str, ref_len: int) -> dict | None:
+    if "===修订译文===" not in text:
+        return None
+    head, rev = text.rsplit("===修订译文===", 1)
+    rev = rev.strip()
+    rev = re.sub(r"^(?:修订后)?译文[:：]\s*", "", rev)
+    # 若模型残留结尾分隔线去掉
+    rev = rev.split("\n===")[0].strip() if "\n===" in rev else rev
+    if len(rev) < int(ref_len * 0.6):
+        return None
+    issues = []
+    hsec = head.split("===问题清单===")[-1]
+    for line in hsec.splitlines()[:20]:
+        line = line.strip()
+        if not line or "最多列" in line or line.startswith("```") or line in ("无", "无问题", "无硬错误"):
+            continue
+        line = re.sub(r"^[-*\d.、\s]+", "", line)
+        parts = re.split(r"[｜|]", line, maxsplit=1)
+        q = strip_quotes(parts[0])
+        q = re.sub(r"^(?:原句|片段|原文片段|译文片段)[:：]\s*", "", q)
+        if 2 <= len(q) <= 60:
+            issues.append({"quote": q, "problem": parts[1].strip() if len(parts) > 1 else ""})
+    return {"issues": issues, "revised": rev}
+
+
+def parse_patch_lines(text: str, source_text: str) -> list[dict]:
+    """解析 '原句片段 => 修正片段' 格式，只保留 quote 逐字存在于原译文中的行。"""
+    out = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or "=>" not in line and "→" not in line:
+            continue
+        if any(k in line for k in ("无错误", "无问题", "示例", "原片段", "格式")):
+            continue
+        parts = re.split(r"=>|→", line, maxsplit=1)
+        q = strip_quotes(re.sub(r"^[-*\s]+", "", parts[0]))
+        f = strip_quotes(parts[1].strip())
+        # 去掉 fix 里模型附注的括号说明
+        f = re.sub(r"（(?:无错误|无需修改)[^）]*）$", "", f).strip()
+        if 2 <= len(q) <= 50 and q in source_text:
+            if sum(1 for x in out if x["quote"] == q and x["fix"] == f) < 2:
+                out.append({"quote": q, "fix": f, "reason": ""})
+    return out
 
 
 # ──────────────────────────────────────────────────────────────
@@ -291,46 +342,57 @@ def inject_errors(base_zh: str, seg_id: str, target_kinds: list[str]) -> tuple[s
 # 3. 局部补丁应用与审计臂
 # ──────────────────────────────────────────────────────────────
 def apply_quote_patches(text: str, issues: list[dict]) -> tuple[str, dict]:
-    # 按 quote 在原文中出现的位置从后往前替换，避免偏移变化；要求 quote 能在原文找到
+    """按 quote 精确局部替换：同一 quote 多次出现时按出现顺序配对，避免只改第一处。"""
+    positions_cache: dict[str, list[int]] = {}
+    used_counts: dict[str, int] = {}
     patches = []
     unapplied = 0
+    noop = 0
     for it in issues:
         if not isinstance(it, dict):
             continue
         q = str(it.get("quote", "")).strip()
         f = it.get("fix", "")
-        if not isinstance(f, str) or not q or len(q) < 2:
+        if not isinstance(f, str) or len(q.strip("…...")) < 2:
             continue
-        # 允许模型 quote 带首尾省略号，去掉之
         q_clean = q.strip("…...")
         f_clean = f.strip()
-        pos = text.find(q_clean)
-        if pos < 0:
+        if q_clean not in positions_cache:
+            pos_list = []
+            st = 0
+            while True:
+                i = text.find(q_clean, st)
+                if i < 0:
+                    break
+                pos_list.append(i)
+                st = i + 1
+            positions_cache[q_clean] = pos_list
+        pos_list = positions_cache[q_clean]
+        k = used_counts.get(q_clean, 0)
+        if k >= len(pos_list):
             unapplied += 1
             continue
+        used_counts[q_clean] = k + 1
+        if q_clean == f_clean:
+            noop += 1
+            continue
+        pos = pos_list[k]
         patches.append((pos, pos + len(q_clean), f_clean))
-    # 去重重叠补丁（保留先出现的）
+
     patches.sort(key=lambda x: x[0])
     kept = []
     last_end = -1
-    for s, e, f in patches:
-        if s >= last_end:
-            kept.append((s, e, f))
-            last_end = e
+    for s0, e0, f0 in patches:
+        if s0 >= last_end:
+            kept.append((s0, e0, f0))
+            last_end = e0
     out = text
-    for s, e, f in reversed(kept):
-        out = out[:s] + f + out[e:]
-    return out, {"applied_patches": len(kept), "unapplied_patches": unapplied}
+    for s0, e0, f0 in reversed(kept):
+        out = out[:s0] + f0 + out[e0:]
+    return out, {"applied_patches": len(kept), "unapplied_patches": unapplied, "noop_patches": noop}
 
 
-def valid_full_review(d: dict, ref_len: int) -> bool:
-    rev = d.get("revised")
-    iss = d.get("issues")
-    return isinstance(rev, str) and len(rev) >= int(ref_len * 0.75) and isinstance(iss, list)
-
-
-def valid_issues_only(d: dict) -> bool:
-    return isinstance(d.get("issues"), list)
+AUDIT_MODEL = os.environ.get("AUDIT_CHECKER_MODEL", "glm-4-flash")
 
 
 def run_arm(arm: str, seg: dict, cache_dir: Path) -> dict:
@@ -340,70 +402,75 @@ def run_arm(arm: str, seg: dict, cache_dir: Path) -> dict:
     if arm == "A0_no_audit":
         return {"revised": corrupt, "issues": [], "patch_info": {}}
 
-    if arm == "A1_free_full_review":
+    if arm in ("A1_free_full_review", "A2_checklist_full_review"):
+        if arm == "A1_free_full_review":
+            instruction = "请对照英文原文审阅下面这段中文译文，修正漏译、误译、语气不自然之处，并适度润色使中文更流畅优美。"
+        else:
+            instruction = (
+                "请对照英文原文，按以下 5 项核查清单逐项检查译文，修正发现的问题并输出修改后的全文（可顺带润色）：\n"
+                "1) 漏译原文细节；2) 否定、因果、转折逻辑译反或译弱；3) 数字、时间、数量不准确；4) 人名称谓前后不一致；5) 现代网梗或AI腔。"
+            )
         user = (
-            "你是一位资深文学翻译审校。请对照英文原文审阅下面这段中文译文，修正漏译、误译、"
-            "语气不自然之处，并适度润色使中文更流畅优美。\n"
-            "只输出 JSON（不要输出其他文字）：\n"
-            '{"issues": [{"quote": "有问题的译文片段", "problem": "问题简述"}], "revised": "修改后的完整中文译文"}\n\n'
+            "你是一位资深文学翻译审校。" + instruction + "\n"
+            "严格按以下纯文本格式输出（不要用JSON，不要用代码块，清单最多列8条）：\n"
+            "===问题清单===\n"
+            "- 译文原句片段 | 问题简述\n"
+            "===修订译文===\n"
+            "（这里写修改后的完整中文译文，不要写任何额外说明）\n\n"
             + base_prompt_part
         )
-        obj = chat(STRONG_MODEL, "你是文学翻译审校专家，只输出紧凑JSON。", user, 6144, 0.3, cache_dir,
-                   f"{arm}_{seg['id']}", validator=lambda d: valid_full_review(d, len(corrupt)))
-        rev = re.sub(r"^\s*译文[:：]\s*", "", obj["revised"].strip())
-        return {"revised": rev, "issues": obj.get("issues", []), "patch_info": {}}
+        def _vf(t: str, rl=len(corrupt)) -> bool:
+            return parse_full_review(t, rl) is not None
+        raw = chat_raw(AUDIT_MODEL, "你是文学翻译审校专家，严格按用户指定的纯文本分隔格式输出。", user, 4096, 0.3,
+                       cache_dir, f"{arm}_{AUDIT_MODEL}_{seg['id']}", validator=_vf)
+        parsed = parse_full_review(raw, len(corrupt))
+        return {"revised": parsed["revised"], "issues": parsed["issues"], "patch_info": {}}
 
-    if arm == "A2_checklist_full_review":
-        user = (
-            "你是一位严格的翻译审校员。请对照英文原文，按以下 5 项核查清单逐项检查译文，"
-            "修正发现的问题并输出修改后的全文（可顺带润色不自然的句子）：\n"
-            "1) 是否漏译原文细节；2) 否定、因果、转折逻辑是否译反或译弱；3) 数字、时间、数量是否准确；\n"
-            "4) 人名、地名、称谓前后是否一致；5) 是否混入与时代不符的现代口语/网络用语或AI元话语。\n"
-            "只输出 JSON（不要输出其他文字）：\n"
-            '{"issues": [{"quote": "有问题的译文片段", "problem": "问题简述"}], "revised": "修改后的完整中文译文"}\n\n'
-            + base_prompt_part
-        )
-        obj = chat(STRONG_MODEL, "你是文学翻译审校专家，只输出紧凑JSON。", user, 6144, 0.3, cache_dir,
-                   f"{arm}_{seg['id']}", validator=lambda d: valid_full_review(d, len(corrupt)))
-        rev = re.sub(r"^\s*译文[:：]\s*", "", obj["revised"].strip())
-        return {"revised": rev, "issues": obj.get("issues", []), "patch_info": {}}
-
+    # A3 / A4：只开处方不动全文
+    common_tail = (
+        "【严禁润色】：意思没错的句子绝不要改，最多只挑 4 处最严重的！\n"
+        "输出格式：每行一条，严格为「错句汉字 => 改正汉字」，左边必须是上面【中文译文】里照抄的 4-12 个汉字，严禁英文、严禁引号、严禁超过 6 行。\n"
+        "右边必须是真正改正后的中文，不能把左边原样再抄一遍。若没有硬错误只写一行：无\n\n"
+        + base_prompt_part
+    )
     if arm == "A3_find_only_patch":
         user = (
             "你是一名只挑硬错误的校对员。对照英文原文检查下面的中文译文，只找明确的硬错误："
-            "漏译原文信息、否定/逻辑反转、数字错误、明显的现代网梗或语体突兀。\n"
-            "【严禁润色】：只要句子意思没错、不算硬错误，即使不够优美也绝不要列入，不要改写整句。\n"
-            "只输出 JSON：\n"
-            '{"issues": [{"quote": "必须从给定中文译文里逐字复制的最小问题片段(4-20字)", "fix": "该片段修正后的文字", "reason": "一句话原因"}]}\n'
-            "如果没有发现硬错误，输出 {\"issues\": []}。\n\n"
-            + base_prompt_part
+            "漏译原文信息、否定或逻辑反转、数字错误、明显的现代网梗或语体突兀。\n" + common_tail
         )
-        obj = chat(STRONG_MODEL, "你只开局部修改处方，绝不全篇重写。只输出紧凑JSON。", user, 3000, 0.1, cache_dir,
-                   f"{arm}_{seg['id']}", validator=valid_issues_only)
-        rev, pinfo = apply_quote_patches(corrupt, obj.get("issues", []))
-        return {"revised": rev, "issues": obj.get("issues", []), "patch_info": pinfo}
-
-    if arm == "A4_rule_plus_patch":
+        tag_prefix = f"A3_find_only_patch_{AUDIT_MODEL}_{seg['id']}"
+        rule_cnt = 0
+    elif arm == "A4_rule_plus_patch":
         slang_hits = detect_era_slang(corrupt)
         rule_notes = []
         for w, pos in slang_hits:
             snip = corrupt[max(0, pos - 10): min(len(corrupt), pos + 12)]
-            rule_notes.append(f"位置{pos}附近命中现代网络流行语正则「{w}」，上下文：…{snip}…")
-        alert_block = ("\n【确定性规则预扫告警】（请核实是否为真问题并给出修正；规则可能有漏，也请自行检查其他硬错误）\n"
-                       + "\n".join(rule_notes) + "\n") if rule_notes else "\n【确定性规则预扫】未发现网络流行语命中，请检查漏译、否定反转、数字错误等其他硬错误。\n"
+            rule_notes.append(f"- 位置{pos}附近命中现代网络流行语「{w}」，上下文：…{snip}…")
+        alert_block = ("\n【确定性规则预扫告警】（请核实并给出修正；也请继续检查规则漏掉的其他硬错误）\n"
+                       + "\n".join(rule_notes) + "\n") if rule_notes else "\n【确定性规则预扫】未发现网梗命中，请重点检查漏译、否定反转、数字错误。\n"
         user = (
             "你是一名配合规则工具的校对员。只处理硬错误（漏译原文信息、否定/逻辑错误、数字错误、时代语域错位）。\n"
-            "【严禁润色】：意思无误的句子绝不要列入。每个 quote 必须从给定中文译文里逐字复制、长度控制在 4-20 字，fix 为该最小片段的替换文字。\n"
-            "只输出 JSON：\n"
-            '{"issues": [{"quote": "译文原句最小片段", "fix": "修正后文字", "reason": "一句话原因"}]}\n\n'
-            + alert_block + "\n" + base_prompt_part
+            + alert_block + "\n" + common_tail
         )
-        obj = chat(STRONG_MODEL, "你只开局部修改处方，绝不全篇重写。只输出紧凑JSON。", user, 3000, 0.1, cache_dir,
-                   f"{arm}_{seg['id']}", validator=valid_issues_only)
-        rev, pinfo = apply_quote_patches(corrupt, obj.get("issues", []))
-        return {"revised": rev, "issues": obj.get("issues", []), "patch_info": pinfo, "rule_alert_count": len(rule_notes)}
+        tag_prefix = f"A4_rule_plus_patch_{AUDIT_MODEL}_{seg['id']}"
+        rule_cnt = len(rule_notes)
+    else:
+        raise ValueError(arm)
 
-    raise ValueError(arm)
+    def _vfind(t: str) -> bool:
+        if not t.strip() or "===" in t:
+            return False
+        # 若包含 => 解析不出任何有效 quote 且全文也不是明确的“无”，判不合格
+        parsed = parse_patch_lines(t, corrupt)
+        if parsed:
+            return True
+        return bool(re.fullmatch(r"[\s无。\d\.\-]+", t))
+
+    raw = chat_raw(AUDIT_MODEL, "你是极简校对员，最多输出 6 行中文对中文替换，总字数不超过 200 字。", user, 1024, 0.1,
+                   cache_dir, tag_prefix, validator=_vfind)
+    issues = parse_patch_lines(raw, corrupt)
+    rev, pinfo = apply_quote_patches(corrupt, issues)
+    return {"revised": rev, "issues": issues, "patch_info": pinfo, "rule_alert_count": rule_cnt}
 
 
 # ──────────────────────────────────────────────────────────────
@@ -492,26 +559,24 @@ def compute_metrics(corrupt: str, issues: list[dict], revised: str, injected: li
 def judge_one_order(src: str, code_x: str, tx: str, code_y: str, ty: str, cache_dir: Path, tag: str) -> str:
     user = (
         "你是英美文学中文译本评审。比较同一英文段落的两个中文译本，选出整体文学阅读体验更好的一稿。\n"
-        "只输出 JSON：{\"preference\": \"代码名\" 或 \"tie\", \"reason\": \"一句话\"}\n\n"
+        f"只输出两个代号之一（{code_x} 或 {code_y}），若确实难分出高下输出 tie，不要输出其他任何内容。\n\n"
         f"【英文原文】\n{src}\n\n【译本 {code_x}】\n{tx}\n\n【译本 {code_y}】\n{ty}"
     )
-    def _v(d):
-        return d.get("preference") in (code_x, code_y, "tie")
-    obj = chat(JUDGE_MODEL, "只输出紧凑JSON。", user, 300, 0.0, cache_dir, tag, validator=_v)
-    return obj["preference"]
+    txt = chat_raw(JUDGE_MODEL, "你是严谨简明的翻译评审。", user, 50, 0.0, cache_dir, tag,
+                   validator=lambda t: code_x in t or code_y in t or "tie" in t.lower())
+    if "tie" in txt.lower():
+        return "tie"
+    return code_x if code_x in txt else (code_y if code_y in txt else "tie")
 
 
 def judge_pair(src: str, ta: str, tb: str, cache_dir: Path, tag: str) -> str:
-    # 随机 4 位代号，物理顺序交换
     alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     rng = random.Random(hashlib.md5(tag.encode()).hexdigest())
     code_a = "".join(rng.choice(alphabet) for _ in range(4))
     code_b = "".join(rng.choice(alphabet) for _ in range(4))
     if code_a == code_b:
         code_b = code_a[:-1] + ("7" if code_a[-1] != "7" else "8")
-    # 顺序 1: A 在前（代号 code_a）, B 在后（代号 code_b）
     r1 = judge_one_order(src, code_a, ta, code_b, tb, cache_dir, f"{tag}_ord1")
-    # 顺序 2: B 在前（代号 code_b 或重新映射：把 A 放后，B 放前）
     r2 = judge_one_order(src, code_b, tb, code_a, ta, cache_dir, f"{tag}_ord2")
 
     def winner(r, first_code, second_code):
@@ -537,16 +602,7 @@ def main() -> None:
     raw_segs = corpus["exp3_segments"][:12]
     log(f"共 {len(raw_segs)} 个英文段落，STRONG={STRONG_MODEL}")
 
-    # Step 1: 生成共享基线直译
-    def _gen_base(pair):
-        idx, src = pair
-        sid = f"seg_{idx:02d}"
-        user = f"请将下面这段英文文学作品翻译成地道、有文学质感的中文，不遗漏细节，不添加解释。只输出中文译文。\n\n{src}"
-        obj = chat(STRONG_MODEL, "你是文学翻译家，只输出译文正文。", user, 4096, 0.3, cache_dir,
-                   f"base_{sid}", validator=lambda d: isinstance(d.get("zh"), str) and len(d["zh"]) >= 50)
-        # 注意: 模型输出不是 JSON 时 parse_json_obj 为 None，所以基线生成单独处理纯文本缓存
-        return sid, obj["zh"]
-
+    # Step 1: 生成共享基线直译（STRONG_MODEL 生成，所有审计臂共享同一底稿）
     # 基线用纯文本缓存函数（因为译文本身不是 JSON）
     bases: dict[str, str] = {}
     def _gen_base_text(pair):
@@ -631,6 +687,7 @@ def main() -> None:
             "extra_alerts_per_seg": round(sum(x["metrics"]["extra_alerts"] for x in arm_segs) / n_segs, 2),
             "applied_patches_total": sum(x["patch_info"].get("applied_patches", 0) for x in arm_segs),
             "unapplied_patches_total": sum(x["patch_info"].get("unapplied_patches", 0) for x in arm_segs),
+            "noop_patches_total": sum(x["patch_info"].get("noop_patches", 0) for x in arm_segs),
             "residual_slang_total": sum(x["metrics"]["residual_slang_count"] for x in arm_segs),
             "duration_s": round(time.time() - t0, 1),
         }
@@ -658,7 +715,7 @@ def main() -> None:
         results[arm] = {"summary": summary, "per_segment": arm_segs}
         log(f"{arm} 完成({summary['duration_s']}s): 检出率={summary['overall_recall']} 非注入区改动率={summary['overall_over_edit_ratio']} 额外告警/段={summary['extra_alerts_per_seg']}")
         # 保存阶段性结果，支持断点
-        out_path.write_text(json.dumps({"meta": {"model": STRONG_MODEL, "n_segments": len(segs), "kind_counts": kind_counts}, "arms": results}, ensure_ascii=False, indent=2), encoding="utf-8")
+        out_path.write_text(json.dumps({"meta": {"base_model": STRONG_MODEL, "audit_model": AUDIT_MODEL, "n_segments": len(segs), "kind_counts": kind_counts}, "arms": results}, ensure_ascii=False, indent=2), encoding="utf-8")
 
     # Step 5: 盲审（A1 全篇自由审改 vs A3 局部补丁）基于 corrupt 稿的修订结果
     if not args.skip_judge:
@@ -666,7 +723,8 @@ def main() -> None:
         # 重新读取缓存即可，无额外重算开销
         a1_revs = [run_arm("A1_free_full_review", s, cache_dir)["revised"] for s in segs]
         a3_revs = [run_arm("A3_find_only_patch", s, cache_dir)["revised"] for s in segs]
-        pairs = [judge_pair(segs[i]["source"], a1_revs[i], a3_revs[i], cache_dir, f"blind_{segs[i]['id']}") for i in range(len(segs))]
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            pairs = list(ex.map(lambda i: judge_pair(segs[i]["source"], a1_revs[i], a3_revs[i], cache_dir, f"blind_{segs[i]['id']}"), range(len(segs))))
         # judge_pair 返回 A 代表 ta=A1, B 代表 tb=A3
         tally = {"A1_win": pairs.count("A"), "A3_win": pairs.count("B"), "tie": pairs.count("tie")}
         results["blind_A1_vs_A3"] = tally
@@ -674,7 +732,7 @@ def main() -> None:
 
     final_payload = {
         "meta": {
-            "model": STRONG_MODEL, "n_segments": len(segs), "n_injected": len(all_injected),
+            "base_model": STRONG_MODEL, "audit_model": AUDIT_MODEL, "judge_model": JUDGE_MODEL, "n_segments": len(segs), "n_injected": len(all_injected),
             "kind_counts": kind_counts,
             "method_note": "代码精准注入已知真值错误，检出率与过度编辑率纯代码计算，无 LLM 裁判参与主指标。同一基线稿注入，消除采样方差。",
         },

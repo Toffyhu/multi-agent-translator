@@ -1,0 +1,1513 @@
+{
+  "meta": {
+    "base_model": "glm-4.5-flash",
+    "audit_model": "glm-4-flash",
+    "judge_model": "glm-4-flash",
+    "n_segments": 12,
+    "n_injected": 36,
+    "kind_counts": {
+      "phrase_omission": 15,
+      "negation_flip": 7,
+      "register_anachronism": 13,
+      "number_swap": 1
+    },
+    "method_note": "代码精准注入已知真值错误，检出率与过度编辑率纯代码计算，无 LLM 裁判参与主指标。同一基线稿注入，消除采样方差。"
+  },
+  "arms": {
+    "A1_free_full_review": {
+      "summary": {
+        "overall_recall": 0.8889,
+        "overall_over_edit_ratio": 0.4266,
+        "non_inj_deleted_ratio": 0.3379,
+        "non_inj_inserted_ratio": 0.0888,
+        "overall_injected_edit_ratio": 0.6856,
+        "extra_alerts_per_seg": 5.25,
+        "applied_patches_total": 0,
+        "unapplied_patches_total": 0,
+        "noop_patches_total": 0,
+        "residual_slang_total": 0,
+        "duration_s": 0.0,
+        "recall_by_kind": {
+          "negation_flip": {
+            "hits": 5,
+            "total": 7,
+            "recall": 0.714
+          },
+          "number_swap": {
+            "hits": 1,
+            "total": 1,
+            "recall": 1.0
+          },
+          "phrase_omission": {
+            "hits": 13,
+            "total": 15,
+            "recall": 0.867
+          },
+          "register_anachronism": {
+            "hits": 13,
+            "total": 13,
+            "recall": 1.0
+          }
+        }
+      },
+      "per_segment": [
+        {
+          "id": "seg_00",
+          "metrics": {
+            "detected": 2,
+            "total_injected": 3,
+            "recall": 0.6667,
+            "extra_alerts": 4,
+            "non_inj_chars": 289,
+            "non_inj_deleted": 113,
+            "non_inj_inserted": 19,
+            "over_edit_ratio": 0.4567,
+            "injected_edit_ratio": 0.7273,
+            "residual_slang_count": 0
+          },
+          "patch_info": {},
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_01",
+          "metrics": {
+            "detected": 3,
+            "total_injected": 3,
+            "recall": 1.0,
+            "extra_alerts": 8,
+            "non_inj_chars": 237,
+            "non_inj_deleted": 54,
+            "non_inj_inserted": 22,
+            "over_edit_ratio": 0.3207,
+            "injected_edit_ratio": 0.5833,
+            "residual_slang_count": 0
+          },
+          "patch_info": {},
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_02",
+          "metrics": {
+            "detected": 2,
+            "total_injected": 3,
+            "recall": 0.6667,
+            "extra_alerts": 6,
+            "non_inj_chars": 244,
+            "non_inj_deleted": 88,
+            "non_inj_inserted": 24,
+            "over_edit_ratio": 0.459,
+            "injected_edit_ratio": 0.6667,
+            "residual_slang_count": 0
+          },
+          "patch_info": {},
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_03",
+          "metrics": {
+            "detected": 3,
+            "total_injected": 3,
+            "recall": 1.0,
+            "extra_alerts": 6,
+            "non_inj_chars": 337,
+            "non_inj_deleted": 84,
+            "non_inj_inserted": 35,
+            "over_edit_ratio": 0.3531,
+            "injected_edit_ratio": 0.5455,
+            "residual_slang_count": 0
+          },
+          "patch_info": {},
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_04",
+          "metrics": {
+            "detected": 3,
+            "total_injected": 3,
+            "recall": 1.0,
+            "extra_alerts": 7,
+            "non_inj_chars": 257,
+            "non_inj_deleted": 90,
+            "non_inj_inserted": 19,
+            "over_edit_ratio": 0.4241,
+            "injected_edit_ratio": 0.8571,
+            "residual_slang_count": 0
+          },
+          "patch_info": {},
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_05",
+          "metrics": {
+            "detected": 3,
+            "total_injected": 3,
+            "recall": 1.0,
+            "extra_alerts": 2,
+            "non_inj_chars": 274,
+            "non_inj_deleted": 95,
+            "non_inj_inserted": 24,
+            "over_edit_ratio": 0.4343,
+            "injected_edit_ratio": 0.6364,
+            "residual_slang_count": 0
+          },
+          "patch_info": {},
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_06",
+          "metrics": {
+            "detected": 2,
+            "total_injected": 3,
+            "recall": 0.6667,
+            "extra_alerts": 4,
+            "non_inj_chars": 262,
+            "non_inj_deleted": 85,
+            "non_inj_inserted": 5,
+            "over_edit_ratio": 0.3435,
+            "injected_edit_ratio": 0.7857,
+            "residual_slang_count": 0
+          },
+          "patch_info": {},
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_07",
+          "metrics": {
+            "detected": 3,
+            "total_injected": 3,
+            "recall": 1.0,
+            "extra_alerts": 5,
+            "non_inj_chars": 227,
+            "non_inj_deleted": 102,
+            "non_inj_inserted": 36,
+            "over_edit_ratio": 0.6079,
+            "injected_edit_ratio": 0.75,
+            "residual_slang_count": 0
+          },
+          "patch_info": {},
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_08",
+          "metrics": {
+            "detected": 3,
+            "total_injected": 3,
+            "recall": 1.0,
+            "extra_alerts": 4,
+            "non_inj_chars": 281,
+            "non_inj_deleted": 98,
+            "non_inj_inserted": 36,
+            "over_edit_ratio": 0.4769,
+            "injected_edit_ratio": 0.7333,
+            "residual_slang_count": 0
+          },
+          "patch_info": {},
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_09",
+          "metrics": {
+            "detected": 3,
+            "total_injected": 3,
+            "recall": 1.0,
+            "extra_alerts": 4,
+            "non_inj_chars": 318,
+            "non_inj_deleted": 120,
+            "non_inj_inserted": 19,
+            "over_edit_ratio": 0.4371,
+            "injected_edit_ratio": 0.6667,
+            "residual_slang_count": 0
+          },
+          "patch_info": {},
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_10",
+          "metrics": {
+            "detected": 3,
+            "total_injected": 3,
+            "recall": 1.0,
+            "extra_alerts": 6,
+            "non_inj_chars": 303,
+            "non_inj_deleted": 123,
+            "non_inj_inserted": 25,
+            "over_edit_ratio": 0.4884,
+            "injected_edit_ratio": 0.6923,
+            "residual_slang_count": 0
+          },
+          "patch_info": {},
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_11",
+          "metrics": {
+            "detected": 2,
+            "total_injected": 3,
+            "recall": 0.6667,
+            "extra_alerts": 7,
+            "non_inj_chars": 351,
+            "non_inj_deleted": 90,
+            "non_inj_inserted": 36,
+            "over_edit_ratio": 0.359,
+            "injected_edit_ratio": 0.5833,
+            "residual_slang_count": 0
+          },
+          "patch_info": {},
+          "rule_alert_count": 0
+        }
+      ]
+    },
+    "A2_checklist_full_review": {
+      "summary": {
+        "overall_recall": 0.8611,
+        "overall_over_edit_ratio": 0.1784,
+        "non_inj_deleted_ratio": 0.1257,
+        "non_inj_inserted_ratio": 0.0527,
+        "overall_injected_edit_ratio": 0.6206,
+        "extra_alerts_per_seg": 2.92,
+        "applied_patches_total": 0,
+        "unapplied_patches_total": 0,
+        "noop_patches_total": 0,
+        "residual_slang_total": 0,
+        "duration_s": 0.0,
+        "recall_by_kind": {
+          "negation_flip": {
+            "hits": 4,
+            "total": 7,
+            "recall": 0.571
+          },
+          "number_swap": {
+            "hits": 1,
+            "total": 1,
+            "recall": 1.0
+          },
+          "phrase_omission": {
+            "hits": 13,
+            "total": 15,
+            "recall": 0.867
+          },
+          "register_anachronism": {
+            "hits": 13,
+            "total": 13,
+            "recall": 1.0
+          }
+        }
+      },
+      "per_segment": [
+        {
+          "id": "seg_00",
+          "metrics": {
+            "detected": 2,
+            "total_injected": 3,
+            "recall": 0.6667,
+            "extra_alerts": 1,
+            "non_inj_chars": 289,
+            "non_inj_deleted": 12,
+            "non_inj_inserted": 5,
+            "over_edit_ratio": 0.0588,
+            "injected_edit_ratio": 0.7273,
+            "residual_slang_count": 0
+          },
+          "patch_info": {},
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_01",
+          "metrics": {
+            "detected": 3,
+            "total_injected": 3,
+            "recall": 1.0,
+            "extra_alerts": 2,
+            "non_inj_chars": 237,
+            "non_inj_deleted": 32,
+            "non_inj_inserted": 8,
+            "over_edit_ratio": 0.1688,
+            "injected_edit_ratio": 0.5833,
+            "residual_slang_count": 0
+          },
+          "patch_info": {},
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_02",
+          "metrics": {
+            "detected": 2,
+            "total_injected": 3,
+            "recall": 0.6667,
+            "extra_alerts": 2,
+            "non_inj_chars": 244,
+            "non_inj_deleted": 46,
+            "non_inj_inserted": 27,
+            "over_edit_ratio": 0.2992,
+            "injected_edit_ratio": 0.6667,
+            "residual_slang_count": 0
+          },
+          "patch_info": {},
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_03",
+          "metrics": {
+            "detected": 3,
+            "total_injected": 3,
+            "recall": 1.0,
+            "extra_alerts": 5,
+            "non_inj_chars": 337,
+            "non_inj_deleted": 29,
+            "non_inj_inserted": 30,
+            "over_edit_ratio": 0.1751,
+            "injected_edit_ratio": 0.5455,
+            "residual_slang_count": 0
+          },
+          "patch_info": {},
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_04",
+          "metrics": {
+            "detected": 3,
+            "total_injected": 3,
+            "recall": 1.0,
+            "extra_alerts": 3,
+            "non_inj_chars": 257,
+            "non_inj_deleted": 34,
+            "non_inj_inserted": 6,
+            "over_edit_ratio": 0.1556,
+            "injected_edit_ratio": 0.8571,
+            "residual_slang_count": 0
+          },
+          "patch_info": {},
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_05",
+          "metrics": {
+            "detected": 2,
+            "total_injected": 3,
+            "recall": 0.6667,
+            "extra_alerts": 3,
+            "non_inj_chars": 274,
+            "non_inj_deleted": 5,
+            "non_inj_inserted": 0,
+            "over_edit_ratio": 0.0182,
+            "injected_edit_ratio": 0.5455,
+            "residual_slang_count": 0
+          },
+          "patch_info": {},
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_06",
+          "metrics": {
+            "detected": 3,
+            "total_injected": 3,
+            "recall": 1.0,
+            "extra_alerts": 4,
+            "non_inj_chars": 262,
+            "non_inj_deleted": 49,
+            "non_inj_inserted": 1,
+            "over_edit_ratio": 0.1908,
+            "injected_edit_ratio": 0.5,
+            "residual_slang_count": 0
+          },
+          "patch_info": {},
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_07",
+          "metrics": {
+            "detected": 3,
+            "total_injected": 3,
+            "recall": 1.0,
+            "extra_alerts": 4,
+            "non_inj_chars": 227,
+            "non_inj_deleted": 54,
+            "non_inj_inserted": 28,
+            "over_edit_ratio": 0.3612,
+            "injected_edit_ratio": 0.6667,
+            "residual_slang_count": 0
+          },
+          "patch_info": {},
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_08",
+          "metrics": {
+            "detected": 3,
+            "total_injected": 3,
+            "recall": 1.0,
+            "extra_alerts": 4,
+            "non_inj_chars": 281,
+            "non_inj_deleted": 66,
+            "non_inj_inserted": 40,
+            "over_edit_ratio": 0.3772,
+            "injected_edit_ratio": 0.7333,
+            "residual_slang_count": 0
+          },
+          "patch_info": {},
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_09",
+          "metrics": {
+            "detected": 3,
+            "total_injected": 3,
+            "recall": 1.0,
+            "extra_alerts": 2,
+            "non_inj_chars": 318,
+            "non_inj_deleted": 9,
+            "non_inj_inserted": 9,
+            "over_edit_ratio": 0.0566,
+            "injected_edit_ratio": 0.5833,
+            "residual_slang_count": 0
+          },
+          "patch_info": {},
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_10",
+          "metrics": {
+            "detected": 3,
+            "total_injected": 3,
+            "recall": 1.0,
+            "extra_alerts": 3,
+            "non_inj_chars": 303,
+            "non_inj_deleted": 82,
+            "non_inj_inserted": 8,
+            "over_edit_ratio": 0.297,
+            "injected_edit_ratio": 0.5385,
+            "residual_slang_count": 0
+          },
+          "patch_info": {},
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_11",
+          "metrics": {
+            "detected": 1,
+            "total_injected": 3,
+            "recall": 0.3333,
+            "extra_alerts": 2,
+            "non_inj_chars": 351,
+            "non_inj_deleted": 7,
+            "non_inj_inserted": 16,
+            "over_edit_ratio": 0.0655,
+            "injected_edit_ratio": 0.5,
+            "residual_slang_count": 0
+          },
+          "patch_info": {},
+          "rule_alert_count": 0
+        }
+      ]
+    },
+    "A3_find_only_patch": {
+      "summary": {
+        "overall_recall": 0.75,
+        "overall_over_edit_ratio": 0.0219,
+        "non_inj_deleted_ratio": 0.0189,
+        "non_inj_inserted_ratio": 0.003,
+        "overall_injected_edit_ratio": 0.3687,
+        "extra_alerts_per_seg": 3.33,
+        "applied_patches_total": 42,
+        "unapplied_patches_total": 0,
+        "noop_patches_total": 30,
+        "residual_slang_total": 1,
+        "duration_s": 28.0,
+        "recall_by_kind": {
+          "negation_flip": {
+            "hits": 3,
+            "total": 7,
+            "recall": 0.429
+          },
+          "number_swap": {
+            "hits": 0,
+            "total": 1,
+            "recall": 0.0
+          },
+          "phrase_omission": {
+            "hits": 11,
+            "total": 15,
+            "recall": 0.733
+          },
+          "register_anachronism": {
+            "hits": 13,
+            "total": 13,
+            "recall": 1.0
+          }
+        }
+      },
+      "per_segment": [
+        {
+          "id": "seg_00",
+          "metrics": {
+            "detected": 2,
+            "total_injected": 3,
+            "recall": 0.6667,
+            "extra_alerts": 3,
+            "non_inj_chars": 289,
+            "non_inj_deleted": 9,
+            "non_inj_inserted": 2,
+            "over_edit_ratio": 0.0381,
+            "injected_edit_ratio": 0.4545,
+            "residual_slang_count": 0
+          },
+          "patch_info": {
+            "applied_patches": 5,
+            "unapplied_patches": 0,
+            "noop_patches": 0
+          },
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_01",
+          "metrics": {
+            "detected": 2,
+            "total_injected": 3,
+            "recall": 0.6667,
+            "extra_alerts": 2,
+            "non_inj_chars": 237,
+            "non_inj_deleted": 6,
+            "non_inj_inserted": 5,
+            "over_edit_ratio": 0.0464,
+            "injected_edit_ratio": 0.4167,
+            "residual_slang_count": 0
+          },
+          "patch_info": {
+            "applied_patches": 4,
+            "unapplied_patches": 0,
+            "noop_patches": 0
+          },
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_02",
+          "metrics": {
+            "detected": 2,
+            "total_injected": 3,
+            "recall": 0.6667,
+            "extra_alerts": 4,
+            "non_inj_chars": 244,
+            "non_inj_deleted": 2,
+            "non_inj_inserted": 0,
+            "over_edit_ratio": 0.0082,
+            "injected_edit_ratio": 0.0833,
+            "residual_slang_count": 1
+          },
+          "patch_info": {
+            "applied_patches": 2,
+            "unapplied_patches": 0,
+            "noop_patches": 4
+          },
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_03",
+          "metrics": {
+            "detected": 2,
+            "total_injected": 3,
+            "recall": 0.6667,
+            "extra_alerts": 17,
+            "non_inj_chars": 337,
+            "non_inj_deleted": 0,
+            "non_inj_inserted": 0,
+            "over_edit_ratio": 0.0,
+            "injected_edit_ratio": 0.2727,
+            "residual_slang_count": 0
+          },
+          "patch_info": {
+            "applied_patches": 1,
+            "unapplied_patches": 0,
+            "noop_patches": 20
+          },
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_04",
+          "metrics": {
+            "detected": 2,
+            "total_injected": 3,
+            "recall": 0.6667,
+            "extra_alerts": 1,
+            "non_inj_chars": 257,
+            "non_inj_deleted": 2,
+            "non_inj_inserted": 0,
+            "over_edit_ratio": 0.0078,
+            "injected_edit_ratio": 0.7143,
+            "residual_slang_count": 0
+          },
+          "patch_info": {
+            "applied_patches": 3,
+            "unapplied_patches": 0,
+            "noop_patches": 0
+          },
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_05",
+          "metrics": {
+            "detected": 2,
+            "total_injected": 3,
+            "recall": 0.6667,
+            "extra_alerts": 3,
+            "non_inj_chars": 274,
+            "non_inj_deleted": 0,
+            "non_inj_inserted": 0,
+            "over_edit_ratio": 0.0,
+            "injected_edit_ratio": 0.3636,
+            "residual_slang_count": 0
+          },
+          "patch_info": {
+            "applied_patches": 2,
+            "unapplied_patches": 0,
+            "noop_patches": 3
+          },
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_06",
+          "metrics": {
+            "detected": 2,
+            "total_injected": 3,
+            "recall": 0.6667,
+            "extra_alerts": 2,
+            "non_inj_chars": 262,
+            "non_inj_deleted": 13,
+            "non_inj_inserted": 0,
+            "over_edit_ratio": 0.0496,
+            "injected_edit_ratio": 0.2143,
+            "residual_slang_count": 0
+          },
+          "patch_info": {
+            "applied_patches": 4,
+            "unapplied_patches": 0,
+            "noop_patches": 0
+          },
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_07",
+          "metrics": {
+            "detected": 3,
+            "total_injected": 3,
+            "recall": 1.0,
+            "extra_alerts": 1,
+            "non_inj_chars": 227,
+            "non_inj_deleted": 2,
+            "non_inj_inserted": 0,
+            "over_edit_ratio": 0.0088,
+            "injected_edit_ratio": 0.0833,
+            "residual_slang_count": 0
+          },
+          "patch_info": {
+            "applied_patches": 4,
+            "unapplied_patches": 0,
+            "noop_patches": 0
+          },
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_08",
+          "metrics": {
+            "detected": 2,
+            "total_injected": 3,
+            "recall": 0.6667,
+            "extra_alerts": 3,
+            "non_inj_chars": 281,
+            "non_inj_deleted": 19,
+            "non_inj_inserted": 1,
+            "over_edit_ratio": 0.0712,
+            "injected_edit_ratio": 0.5333,
+            "residual_slang_count": 0
+          },
+          "patch_info": {
+            "applied_patches": 6,
+            "unapplied_patches": 0,
+            "noop_patches": 0
+          },
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_09",
+          "metrics": {
+            "detected": 2,
+            "total_injected": 3,
+            "recall": 0.6667,
+            "extra_alerts": 0,
+            "non_inj_chars": 318,
+            "non_inj_deleted": 7,
+            "non_inj_inserted": 1,
+            "over_edit_ratio": 0.0252,
+            "injected_edit_ratio": 0.25,
+            "residual_slang_count": 0
+          },
+          "patch_info": {
+            "applied_patches": 4,
+            "unapplied_patches": 0,
+            "noop_patches": 0
+          },
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_10",
+          "metrics": {
+            "detected": 3,
+            "total_injected": 3,
+            "recall": 1.0,
+            "extra_alerts": 2,
+            "non_inj_chars": 303,
+            "non_inj_deleted": 0,
+            "non_inj_inserted": 1,
+            "over_edit_ratio": 0.0033,
+            "injected_edit_ratio": 0.5385,
+            "residual_slang_count": 0
+          },
+          "patch_info": {
+            "applied_patches": 4,
+            "unapplied_patches": 0,
+            "noop_patches": 1
+          },
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_11",
+          "metrics": {
+            "detected": 3,
+            "total_injected": 3,
+            "recall": 1.0,
+            "extra_alerts": 2,
+            "non_inj_chars": 351,
+            "non_inj_deleted": 4,
+            "non_inj_inserted": 0,
+            "over_edit_ratio": 0.0114,
+            "injected_edit_ratio": 0.5,
+            "residual_slang_count": 0
+          },
+          "patch_info": {
+            "applied_patches": 3,
+            "unapplied_patches": 0,
+            "noop_patches": 2
+          },
+          "rule_alert_count": 0
+        }
+      ]
+    },
+    "A4_rule_plus_patch": {
+      "summary": {
+        "overall_recall": 0.7222,
+        "overall_over_edit_ratio": 0.0234,
+        "non_inj_deleted_ratio": 0.0109,
+        "non_inj_inserted_ratio": 0.0124,
+        "overall_injected_edit_ratio": 0.2412,
+        "extra_alerts_per_seg": 3.75,
+        "applied_patches_total": 47,
+        "unapplied_patches_total": 0,
+        "noop_patches_total": 28,
+        "residual_slang_total": 0,
+        "duration_s": 20.1,
+        "recall_by_kind": {
+          "negation_flip": {
+            "hits": 4,
+            "total": 7,
+            "recall": 0.571
+          },
+          "number_swap": {
+            "hits": 1,
+            "total": 1,
+            "recall": 1.0
+          },
+          "phrase_omission": {
+            "hits": 8,
+            "total": 15,
+            "recall": 0.533
+          },
+          "register_anachronism": {
+            "hits": 13,
+            "total": 13,
+            "recall": 1.0
+          }
+        }
+      },
+      "per_segment": [
+        {
+          "id": "seg_00",
+          "metrics": {
+            "detected": 2,
+            "total_injected": 3,
+            "recall": 0.6667,
+            "extra_alerts": 3,
+            "non_inj_chars": 289,
+            "non_inj_deleted": 3,
+            "non_inj_inserted": 1,
+            "over_edit_ratio": 0.0138,
+            "injected_edit_ratio": 0.4545,
+            "residual_slang_count": 0
+          },
+          "patch_info": {
+            "applied_patches": 5,
+            "unapplied_patches": 0,
+            "noop_patches": 0
+          },
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_01",
+          "metrics": {
+            "detected": 3,
+            "total_injected": 3,
+            "recall": 1.0,
+            "extra_alerts": 18,
+            "non_inj_chars": 237,
+            "non_inj_deleted": 0,
+            "non_inj_inserted": 7,
+            "over_edit_ratio": 0.0295,
+            "injected_edit_ratio": 0.0833,
+            "residual_slang_count": 0
+          },
+          "patch_info": {
+            "applied_patches": 3,
+            "unapplied_patches": 0,
+            "noop_patches": 21
+          },
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_02",
+          "metrics": {
+            "detected": 2,
+            "total_injected": 3,
+            "recall": 0.6667,
+            "extra_alerts": 4,
+            "non_inj_chars": 244,
+            "non_inj_deleted": 2,
+            "non_inj_inserted": 12,
+            "over_edit_ratio": 0.0574,
+            "injected_edit_ratio": 0.25,
+            "residual_slang_count": 0
+          },
+          "patch_info": {
+            "applied_patches": 6,
+            "unapplied_patches": 0,
+            "noop_patches": 0
+          },
+          "rule_alert_count": 1
+        },
+        {
+          "id": "seg_03",
+          "metrics": {
+            "detected": 2,
+            "total_injected": 3,
+            "recall": 0.6667,
+            "extra_alerts": 3,
+            "non_inj_chars": 337,
+            "non_inj_deleted": 0,
+            "non_inj_inserted": 0,
+            "over_edit_ratio": 0.0,
+            "injected_edit_ratio": 0.2727,
+            "residual_slang_count": 0
+          },
+          "patch_info": {
+            "applied_patches": 1,
+            "unapplied_patches": 0,
+            "noop_patches": 5
+          },
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_04",
+          "metrics": {
+            "detected": 2,
+            "total_injected": 3,
+            "recall": 0.6667,
+            "extra_alerts": 1,
+            "non_inj_chars": 257,
+            "non_inj_deleted": 0,
+            "non_inj_inserted": 0,
+            "over_edit_ratio": 0.0,
+            "injected_edit_ratio": 0.2857,
+            "residual_slang_count": 0
+          },
+          "patch_info": {
+            "applied_patches": 2,
+            "unapplied_patches": 0,
+            "noop_patches": 1
+          },
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_05",
+          "metrics": {
+            "detected": 2,
+            "total_injected": 3,
+            "recall": 0.6667,
+            "extra_alerts": 3,
+            "non_inj_chars": 274,
+            "non_inj_deleted": 4,
+            "non_inj_inserted": 0,
+            "over_edit_ratio": 0.0146,
+            "injected_edit_ratio": 0.3636,
+            "residual_slang_count": 0
+          },
+          "patch_info": {
+            "applied_patches": 4,
+            "unapplied_patches": 0,
+            "noop_patches": 1
+          },
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_06",
+          "metrics": {
+            "detected": 1,
+            "total_injected": 3,
+            "recall": 0.3333,
+            "extra_alerts": 5,
+            "non_inj_chars": 262,
+            "non_inj_deleted": 10,
+            "non_inj_inserted": 0,
+            "over_edit_ratio": 0.0382,
+            "injected_edit_ratio": 0.2143,
+            "residual_slang_count": 0
+          },
+          "patch_info": {
+            "applied_patches": 6,
+            "unapplied_patches": 0,
+            "noop_patches": 0
+          },
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_07",
+          "metrics": {
+            "detected": 3,
+            "total_injected": 3,
+            "recall": 1.0,
+            "extra_alerts": 1,
+            "non_inj_chars": 227,
+            "non_inj_deleted": 4,
+            "non_inj_inserted": 0,
+            "over_edit_ratio": 0.0176,
+            "injected_edit_ratio": 0.3333,
+            "residual_slang_count": 0
+          },
+          "patch_info": {
+            "applied_patches": 4,
+            "unapplied_patches": 0,
+            "noop_patches": 0
+          },
+          "rule_alert_count": 0
+        },
+        {
+          "id": "seg_08",
+          "metrics": {
+            "detected": 1,
+            "total_injected": 3,
+            "recall": 0.3333,
+            "extra_alerts": 0,
+            "non_inj_chars": 281,
+            "non_inj_deleted": 0,
+            "non_inj_inserted": 0,
+            "over_edit_ratio": 0.0,
+            "injected_edit_ratio": 0.0667,
+            "residual_slang_count": 0
+          },
+          "patch_info": {
+            "applied_patches": 1,
+            "unapplied_patches": 0,
+            "noop_patches": 0
+          },
+          "rule_alert_count": 1
+        },
+        {
+          "id": "seg_09",
+          "metrics": {
+            "detected": 3,
+            "total_injected": 3,
+            "recall": 1.0,
+            "extra_alerts": 2,
+            "non_inj_chars": 318,
+            "non_inj_deleted": 9,
+            "non_inj_inserted": 0,
+            "over_edit_ratio": 0.0283,
+            "injected_edit_ratio": 0.25,
+            "residual_slang_count": 0
+          },
+          "patch_info": {
+            "applied_patches": 5,
+            "unapplied_patches": 0,
+            "noop_patches": 0
+          },
+          "rule_alert_count": 1
+        },
+        {
+          "id": "seg_10",
+          "metrics": {
+            "detected": 2,
+            "total_injected": 3,
+            "recall": 0.6667,
+            "extra_alerts": 3,
+            "non_inj_chars": 303,
+            "non_inj_deleted": 5,
+            "non_inj_inserted": 2,
+            "over_edit_ratio": 0.0231,
+            "injected_edit_ratio": 0.1538,
+            "residual_slang_count": 0
+          },
+          "patch_info": {
+            "applied_patches": 5,
+            "unapplied_patches": 0,
+            "noop_patches": 0
+          },
+          "rule_alert_count": 1
+        },
+        {
+          "id": "seg_11",
+          "metrics": {
+            "detected": 3,
+            "total_injected": 3,
+            "recall": 1.0,
+            "extra_alerts": 2,
+            "non_inj_chars": 351,
+            "non_inj_deleted": 0,
+            "non_inj_inserted": 20,
+            "over_edit_ratio": 0.057,
+            "injected_edit_ratio": 0.1667,
+            "residual_slang_count": 0
+          },
+          "patch_info": {
+            "applied_patches": 5,
+            "unapplied_patches": 0,
+            "noop_patches": 0
+          },
+          "rule_alert_count": 0
+        }
+      ]
+    },
+    "blind_A1_vs_A3": {
+      "A1_win": 7,
+      "A3_win": 0,
+      "tie": 5
+    }
+  },
+  "corrupt_samples": [
+    {
+      "id": "seg_00",
+      "injected": [
+        {
+          "kind": "phrase_omission",
+          "start": 5,
+          "end": 9,
+          "orig_text": "段苦涩的时刻",
+          "bad_text": "，这个时",
+          "passage_id": "seg_00",
+          "global_id": 1,
+          "kind_idx": 0
+        },
+        {
+          "kind": "negation_flip",
+          "start": 28,
+          "end": 29,
+          "orig_text": "没有",
+          "bad_text": "有",
+          "passage_id": "seg_00",
+          "global_id": 2,
+          "kind_idx": 1
+        },
+        {
+          "kind": "register_anachronism",
+          "start": 75,
+          "end": 81,
+          "orig_text": "",
+          "bad_text": "，简直赢麻了",
+          "passage_id": "seg_00",
+          "global_id": 3,
+          "kind_idx": 2
+        }
+      ]
+    },
+    {
+      "id": "seg_01",
+      "injected": [
+        {
+          "kind": "register_anachronism",
+          "start": 25,
+          "end": 31,
+          "orig_text": "",
+          "bad_text": "，简直赢麻了",
+          "passage_id": "seg_01",
+          "global_id": 4,
+          "kind_idx": 0
+        },
+        {
+          "kind": "phrase_omission",
+          "start": 46,
+          "end": 50,
+          "orig_text": "个纯粹的媒介",
+          "bad_text": "，以一种",
+          "passage_id": "seg_01",
+          "global_id": 5,
+          "kind_idx": 1
+        },
+        {
+          "kind": "number_swap",
+          "start": 137,
+          "end": 139,
+          "orig_text": "十九",
+          "bad_text": "三十",
+          "passage_id": "seg_01",
+          "global_id": 6,
+          "kind_idx": 2
+        }
+      ]
+    },
+    {
+      "id": "seg_02",
+      "injected": [
+        {
+          "kind": "register_anachronism",
+          "start": 38,
+          "end": 45,
+          "orig_text": "",
+          "bad_text": "，属实有点破防",
+          "passage_id": "seg_02",
+          "global_id": 7,
+          "kind_idx": 0
+        },
+        {
+          "kind": "phrase_omission",
+          "start": 58,
+          "end": 62,
+          "orig_text": "和他的两个妹",
+          "bad_text": "妹及弟弟",
+          "passage_id": "seg_02",
+          "global_id": 8,
+          "kind_idx": 1
+        },
+        {
+          "kind": "negation_flip",
+          "start": 96,
+          "end": 97,
+          "orig_text": "没有",
+          "bad_text": "有",
+          "passage_id": "seg_02",
+          "global_id": 9,
+          "kind_idx": 2
+        }
+      ]
+    },
+    {
+      "id": "seg_03",
+      "injected": [
+        {
+          "kind": "phrase_omission",
+          "start": 4,
+          "end": 8,
+          "orig_text": "个可怕的怪物似",
+          "bad_text": "乎只关心",
+          "passage_id": "seg_03",
+          "global_id": 10,
+          "kind_idx": 0
+        },
+        {
+          "kind": "register_anachronism",
+          "start": 28,
+          "end": 34,
+          "orig_text": "",
+          "bad_text": "，简直赢麻了",
+          "passage_id": "seg_03",
+          "global_id": 11,
+          "kind_idx": 1
+        },
+        {
+          "kind": "phrase_omission",
+          "start": 38,
+          "end": 39,
+          "orig_text": "些可爱的果实",
+          "bad_text": "。",
+          "passage_id": "seg_03",
+          "global_id": 12,
+          "kind_idx": 2
+        }
+      ]
+    },
+    {
+      "id": "seg_04",
+      "injected": [
+        {
+          "kind": "register_anachronism",
+          "start": 25,
+          "end": 31,
+          "orig_text": "",
+          "bad_text": "，简直赢麻了",
+          "passage_id": "seg_04",
+          "global_id": 13,
+          "kind_idx": 0
+        },
+        {
+          "kind": "phrase_omission",
+          "start": 77,
+          "end": 79,
+          "orig_text": "种犯罪的终结意",
+          "bad_text": "味。",
+          "passage_id": "seg_04",
+          "global_id": 14,
+          "kind_idx": 1
+        },
+        {
+          "kind": "register_anachronism",
+          "start": 94,
+          "end": 100,
+          "orig_text": "",
+          "bad_text": "，简直赢麻了",
+          "passage_id": "seg_04",
+          "global_id": 15,
+          "kind_idx": 2
+        }
+      ]
+    },
+    {
+      "id": "seg_05",
+      "injected": [
+        {
+          "kind": "phrase_omission",
+          "start": 3,
+          "end": 7,
+          "orig_text": "离别的时候到",
+          "bad_text": "了，一切",
+          "passage_id": "seg_05",
+          "global_id": 16,
+          "kind_idx": 0
+        },
+        {
+          "kind": "register_anachronism",
+          "start": 115,
+          "end": 121,
+          "orig_text": "",
+          "bad_text": "，简直赢麻了",
+          "passage_id": "seg_05",
+          "global_id": 17,
+          "kind_idx": 1
+        },
+        {
+          "kind": "negation_flip",
+          "start": 129,
+          "end": 130,
+          "orig_text": "没有",
+          "bad_text": "有",
+          "passage_id": "seg_05",
+          "global_id": 18,
+          "kind_idx": 2
+        }
+      ]
+    },
+    {
+      "id": "seg_06",
+      "injected": [
+        {
+          "kind": "register_anachronism",
+          "start": 49,
+          "end": 55,
+          "orig_text": "",
+          "bad_text": "，简直赢麻了",
+          "passage_id": "seg_06",
+          "global_id": 19,
+          "kind_idx": 0
+        },
+        {
+          "kind": "phrase_omission",
+          "start": 65,
+          "end": 69,
+          "orig_text": "那生动的想象力",
+          "bad_text": "，将一切",
+          "passage_id": "seg_06",
+          "global_id": 20,
+          "kind_idx": 1
+        },
+        {
+          "kind": "phrase_omission",
+          "start": 159,
+          "end": 163,
+          "orig_text": "问他他的心开始",
+          "bad_text": "惊恐地狂",
+          "passage_id": "seg_06",
+          "global_id": 21,
+          "kind_idx": 2
+        }
+      ]
+    },
+    {
+      "id": "seg_07",
+      "injected": [
+        {
+          "kind": "register_anachronism",
+          "start": 36,
+          "end": 42,
+          "orig_text": "",
+          "bad_text": "，简直赢麻了",
+          "passage_id": "seg_07",
+          "global_id": 22,
+          "kind_idx": 0
+        },
+        {
+          "kind": "phrase_omission",
+          "start": 74,
+          "end": 78,
+          "orig_text": "去过去的一切",
+          "bad_text": "……收拾",
+          "passage_id": "seg_07",
+          "global_id": 23,
+          "kind_idx": 1
+        },
+        {
+          "kind": "negation_flip",
+          "start": 233,
+          "end": 235,
+          "orig_text": "不",
+          "bad_text": "会回",
+          "passage_id": "seg_07",
+          "global_id": 24,
+          "kind_idx": 2
+        }
+      ]
+    },
+    {
+      "id": "seg_08",
+      "injected": [
+        {
+          "kind": "register_anachronism",
+          "start": 8,
+          "end": 15,
+          "orig_text": "",
+          "bad_text": "，属实有点破防",
+          "passage_id": "seg_08",
+          "global_id": 25,
+          "kind_idx": 0
+        },
+        {
+          "kind": "phrase_omission",
+          "start": 61,
+          "end": 65,
+          "orig_text": "想和爱的全部资",
+          "bad_text": "本都投资",
+          "passage_id": "seg_08",
+          "global_id": 26,
+          "kind_idx": 1
+        },
+        {
+          "kind": "phrase_omission",
+          "start": 101,
+          "end": 105,
+          "orig_text": "她生活的整个结",
+          "bad_text": "构……对",
+          "passage_id": "seg_08",
+          "global_id": 27,
+          "kind_idx": 2
+        }
+      ]
+    },
+    {
+      "id": "seg_09",
+      "injected": [
+        {
+          "kind": "phrase_omission",
+          "start": 12,
+          "end": 16,
+          "orig_text": "以依靠的东西",
+          "bad_text": "，在这场",
+          "passage_id": "seg_09",
+          "global_id": 28,
+          "kind_idx": 0
+        },
+        {
+          "kind": "negation_flip",
+          "start": 52,
+          "end": 53,
+          "orig_text": "没有",
+          "bad_text": "有",
+          "passage_id": "seg_09",
+          "global_id": 29,
+          "kind_idx": 1
+        },
+        {
+          "kind": "register_anachronism",
+          "start": 172,
+          "end": 179,
+          "orig_text": "",
+          "bad_text": "，属实有点破防",
+          "passage_id": "seg_09",
+          "global_id": 30,
+          "kind_idx": 2
+        }
+      ]
+    },
+    {
+      "id": "seg_10",
+      "injected": [
+        {
+          "kind": "register_anachronism",
+          "start": 24,
+          "end": 31,
+          "orig_text": "",
+          "bad_text": "，属实有点破防",
+          "passage_id": "seg_10",
+          "global_id": 31,
+          "kind_idx": 0
+        },
+        {
+          "kind": "phrase_omission",
+          "start": 50,
+          "end": 54,
+          "orig_text": "自生活的神祇",
+          "bad_text": "：别怪我",
+          "passage_id": "seg_10",
+          "global_id": 32,
+          "kind_idx": 1
+        },
+        {
+          "kind": "negation_flip",
+          "start": 296,
+          "end": 298,
+          "orig_text": "不",
+          "bad_text": "能彼",
+          "passage_id": "seg_10",
+          "global_id": 33,
+          "kind_idx": 2
+        }
+      ]
+    },
+    {
+      "id": "seg_11",
+      "injected": [
+        {
+          "kind": "register_anachronism",
+          "start": 34,
+          "end": 40,
+          "orig_text": "",
+          "bad_text": "，简直赢麻了",
+          "passage_id": "seg_11",
+          "global_id": 34,
+          "kind_idx": 0
+        },
+        {
+          "kind": "phrase_omission",
+          "start": 47,
+          "end": 51,
+          "orig_text": "在床边的椅子上",
+          "bad_text": "坐下，仍",
+          "passage_id": "seg_11",
+          "global_id": 35,
+          "kind_idx": 1
+        },
+        {
+          "kind": "negation_flip",
+          "start": 80,
+          "end": 82,
+          "orig_text": "不",
+          "bad_text": "再爱",
+          "passage_id": "seg_11",
+          "global_id": 36,
+          "kind_idx": 2
+        }
+      ]
+    }
+  ]
+}
